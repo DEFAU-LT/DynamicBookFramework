@@ -1,25 +1,34 @@
-# NewMod
+# Dynamic Book Framework 2.0
 
-SKSE plugin for Skyrim. *(Description TBD.)*
+Write in Skyrim's books, on the page itself. Full rewrite of Dynamic Book Framework 1.x
+(not save-compatible). Design: `docs/Design.md`. Current milestone: `docs/Design.md` section 11.
 
-> Status: clean template — builds, loads, logs, and shows a notification on the hotkey.
+> Status: spike works in game (C++-owned pages, typing with Enter/Esc, reflow). Next: saving per save game.
 
 ## Requirements (players)
 - SKSE64, [Address Library for SKSE Plugins](https://www.nexusmods.com/skyrimspecialedition/mods/32444)
 - One DLL for Skyrim SE 1.5.97, AE 1.6.x / 1.7.x and VR
 
 ## Settings
-`Data/SKSE/Plugins/NewMod.ini` (created on first run)
+In game: **SKSE Menu Framework** (optional) > Dynamic Book Framework > Settings / Shortcuts. Changes apply
+at once and are saved to the ini.
+
+`Data/SKSE/Plugins/DynamicBookFramework.ini` (created on first run)
 
 | Key | Default | |
 |---|---|---|
-| `iHotkey` | `34` (G) | DirectInput scan code |
+| `iEditKey` | `28` (Enter) | DirectInput scan code that starts typing in an open book |
+| `iLoreBooks` | `0` | books that already have text: 0 editable, 1 add only (original locked), 2 read-only |
+| `iBoldItalicFonts` | `-1` | bold/italic font copies: -1 auto (off with font mods), 0 never, 1 always |
+| `bHardcore` | `false` | permanent ink: no delete/cut/undo, writing only at the end of the book |
+| `[Shortcuts] sBold` ... | `Ctrl+B` ... | every editing shortcut, `Ctrl(+Shift/Alt)+letter` |
 | `bDebug` | `false` | extra logging |
 
 ## Building
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1   # first time: git init, CommonLib submodule, build, Ghidra + GhidraMCP
-build.cmd                                                    # afterwards (or: cmake --preset release; cmake --build --preset release)
+build.cmd                                                    # afterwards: plugin + SwfSplice + unit tests
+build-swf.cmd                                                # after editing swf\src\BookMenu.as (MTASC + SwfSplice)
 ```
 Set `SKYRIM_MODS_FOLDER` (MO2 `mods` folder) or `SKYRIM_FOLDER` to have builds copied automatically.
 
@@ -30,7 +39,7 @@ Repos/
 ├── Shared/CommonLibSSE-NG/                   source + CMake scripts (v20.0.0)
 ├── Shared/CommonLibSSE-NG-prebuilt/v20.0.0/        official bundle (headers; its lib needs MSVC 19.52+)
 ├── Shared/CommonLibSSE-NG-prebuilt/v20.0.0-local/  our own bundle, built with our MSVC (Release links this)
-└── NewMod/                                   this repo
+└── DynamicBookFramework/                   this repo
 ```
 Release builds never compile CommonLib once `v20.0.0-local` exists. It is made once by
 `scripts\make-commonlib-bundle.ps1` from a finished Release build (setup.ps1 runs it automatically).
@@ -39,7 +48,13 @@ Use a different location with the `COMMONLIB_SSE_FOLDER` environment variable.
 
 ## Layout
 ```
-├── include/, src/          plugin sources (Main.cpp entry point, InputHandler, Settings)
+├── src/core/               book model, pagination, text conversion (pure C++, unit tested)
+├── src/engine/             Skyrim side: Book Menu hook, book.swf bridge, input, (cosave)
+├── src/api/, src/features/ public API for other mods / optional behaviour
+├── swf/                    BookMenu.as + vanilla base book.swf + build-swf.ps1
+├── tools/swfsplice/        SwfSplice.exe: puts our compiled class into vanilla book.swf
+├── addons/                 separate add-on mods built on the API (Journals)
+├── tests/                  unit tests for src/core
 ├── tools/addrlib.py        Address Library lookups (ID <-> address)
 ├── tools/ghidra/           Ghidra labelling script + CommonLib ID/name table
 ├── scripts/setup.ps1       dev environment + GhidraMCP setup

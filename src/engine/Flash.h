@@ -1,0 +1,61 @@
+#pragma once
+
+// C++ -> book.swf calls. Every function here Invokes ActionScript, so call them only from
+// a UI task or from BookMenu::ProcessMessage - never from inside a Scaleform native callback.
+// The AS side lives in swf/src/BookMenu.as.
+
+#include "core/BookModel.h"
+#include "core/Html.h"
+
+namespace engine::Flash
+{
+    // book.swf movie of the open Book Menu, or nullptr.
+    RE::GFxMovieView* BookMovie();
+
+    // Measurer backed by BookMenu.MeasurePage: the page HTML goes into the hidden reference field
+    // (exact vanilla layout) and Flash reports how many characters fit.
+    core::Measurer MakeMeasurer(RE::GFxMovieView* a_movie, const core::ExportOptions& a_options);
+
+    // Book pulls GetSlotText(i) for the 4 render-target slots.
+    void RefreshSlots(RE::GFxMovieView* a_movie);
+
+    // Makes slot a_slot an input field with the caret at a_caretChars (Flash characters).
+    // a_pageChars = characters of the page (Flash may hold one more: the paragraph it closes).
+    bool BeginEdit(RE::GFxMovieView* a_movie, std::size_t a_slot, std::size_t a_caretChars, std::size_t a_pageChars);
+
+    // Turns the edit field back into a display field and returns what it holds:
+    // html = TextField.htmlText (formatting), text = TextField.text (the characters, authoritative).
+    struct EditedPage
+    {
+        std::u16string html;
+        std::u16string text;
+        std::size_t    caret{ 0 };  // Flash characters from the start of the page
+        std::size_t    selectionBegin{ 0 };
+        std::size_t    selectionEnd{ 0 };
+    };
+    // text has the characters Flash added after the page already removed.
+    std::optional<EditedPage> EndEdit(RE::GFxMovieView* a_movie);
+    // Same, without ending the edit (undo checkpoints, copy).
+    std::optional<EditedPage> PeekEdit(RE::GFxMovieView* a_movie);
+    void                      SelectAll(RE::GFxMovieView* a_movie);
+
+    // Inserts text at the caret of the edit field (replaces the selection).
+    void InsertText(RE::GFxMovieView* a_movie, std::u16string_view a_text);
+
+    // Bold / italic / underline / scratch on the selection, or for what is typed next.
+    void ToggleFormat(RE::GFxMovieView* a_movie, const char* a_kind);
+
+    // Enter: starts a new paragraph (an empty new paragraph gets the normal book style).
+    void InsertParagraph(RE::GFxMovieView* a_movie);
+
+    // Caret movement / selection / deletion inside the edit field (AS: BookMenu.EditKey).
+    void EditKey(RE::GFxMovieView* a_movie, RE::GFxKey::Code a_key, bool a_shift);
+
+    // Raw input for the focused edit field.
+    void SetFocus(RE::GFxMovieView* a_movie, bool a_focus);
+    void SendKey(RE::GFxMovieView* a_movie, RE::GFxKey::Code a_key, bool a_down);
+    void SendChar(RE::GFxMovieView* a_movie, std::uint32_t a_char);
+
+    // GFxValue string (UTF-8 or wide) -> UTF-16.
+    std::u16string ToU16(const RE::GFxValue& a_value);
+}

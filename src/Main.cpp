@@ -1,23 +1,26 @@
-#include "InputHandler.h"
 #include "Settings.h"
+#include "api/Api.h"
+#include "engine/BookMenuHook.h"
+#include "engine/EditInput.h"
+#include "engine/ScaleformApi.h"
+#include "engine/Storage.h"
+#include "features/Hardcore.h"
+#include "features/SettingsMenu.h"
 
 namespace
 {
     void OnMessage(SKSE::MessagingInterface::Message* a_msg)
     {
-        switch (a_msg->type) {
-        case SKSE::MessagingInterface::kPostLoad:
-            break;
-        case SKSE::MessagingInterface::kPreLoadGame:
-        case SKSE::MessagingInterface::kNewGame:
-            // Reset any per-save state here.
-            break;
-        case SKSE::MessagingInterface::kDataLoaded:
-            Settings::Get().Load();
-            InputHandler::Register();
-            break;
-        default:
-            break;
+        if (a_msg->type == SKSE::MessagingInterface::kPostLoad) {
+            // every plugin is loaded now: SKSE connects the API listener to all of them
+            api::Register();
+            features::SettingsMenu::Register();
+        }
+        if (a_msg->type == SKSE::MessagingInterface::kPostPostLoad && Settings::Get().debug) {
+            api::SelfTest();  // asks the way other plugins do (kPostPostLoad or later)
+        }
+        if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
+            engine::EditInput::Register();
         }
     }
 }
@@ -26,14 +29,19 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
     SKSE::InitInfo info{};
     info.logLevel = REX::ELogLevel::Info;
-    info.trampoline = true;  // for write_call/write_branch hooks
+    info.trampoline = true;  // for future write_call/write_branch hooks
     info.trampolineSize = 64;
     SKSE::Init(a_skse, info);
 
-    logger::info("Runtime {}", REL::Module::get().version());
+    logger::info("Runtime {}, built {} {}", REL::Module::get().version(), __DATE__, __TIME__);
+    Settings::Get().Load();
+    features::Hardcore::Install();
 
-    // Install hooks here.
-
+    engine::BookMenuHook::Install();
+    engine::Storage::Register();
+    if (!engine::ScaleformApi::Register()) {
+        return false;
+    }
     if (!SKSE::GetMessagingInterface()->RegisterListener(OnMessage)) {
         logger::critical("Failed to register messaging listener");
         return false;

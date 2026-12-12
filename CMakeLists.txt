@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(NewMod VERSION 0.1.0 LANGUAGES CXX)
+project(DynamicBookFramework VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,8 +42,31 @@ set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${COMMONLIB_SSE_FOLDER}" "${CMAKE_CURRENT_BINARY_DIR}/CommonLibSSE-NG" EXCLUDE_FROM_ALL)
 include("${COMMONLIB_SSE_FOLDER}/cmake/CommonLibSSE.cmake")
 
-file(GLOB_RECURSE PLUGIN_SOURCES CONFIGURE_DEPENDS "src/*.cpp")
-file(GLOB_RECURSE PLUGIN_HEADERS CONFIGURE_DEPENDS "include/*.h")
+#---------------------------------------------------------
+# Core: pure C++ (no CommonLib, no Windows). Book model, pagination, text conversion.
+# Unit tested by DBFTests and by g++ outside Windows.
+#---------------------------------------------------------
+file(GLOB CORE_SOURCES CONFIGURE_DEPENDS "src/core/*.cpp" "src/core/*.h")
+add_library(DBFCore STATIC ${CORE_SOURCES})
+target_include_directories(DBFCore PUBLIC "${PROJECT_SOURCE_DIR}/src")
+target_compile_features(DBFCore PUBLIC cxx_std_23)
+
+option(NEWMOD_TESTS "Build the core unit tests" ON)
+if(NEWMOD_TESTS)
+    file(GLOB TEST_SOURCES CONFIGURE_DEPENDS "tests/*.cpp" "tests/*.h")
+    add_executable(DBFTests ${TEST_SOURCES})
+    target_link_libraries(DBFTests PRIVATE DBFCore)
+endif()
+
+# Build tool for the Flash side (used by swf/build-swf.ps1): splices our compiled BookMenu
+# class into the vanilla book.swf.
+add_executable(SwfSplice tools/swfsplice/main.cpp tools/swfsplice/Inflate.cpp tools/swfsplice/Inflate.h)
+
+#---------------------------------------------------------
+# Plugin: src/*.cpp + engine + api + features, on top of core.
+#---------------------------------------------------------
+file(GLOB PLUGIN_SOURCES CONFIGURE_DEPENDS "src/*.cpp" "src/engine/*.cpp" "src/api/*.cpp" "src/features/*.cpp")
+file(GLOB PLUGIN_HEADERS CONFIGURE_DEPENDS "include/*.h" "src/engine/*.h" "src/api/*.h" "src/features/*.h")
 
 add_commonlibsse_plugin(${PROJECT_NAME}
     AUTHOR "DEFAU-LT"
@@ -53,10 +76,14 @@ add_commonlibsse_plugin(${PROJECT_NAME}
 target_include_directories(${PROJECT_NAME}
     PRIVATE
         "${PROJECT_SOURCE_DIR}/include"
+        "${PROJECT_SOURCE_DIR}/src"
         "${CMAKE_CURRENT_BINARY_DIR}/include"
 )
+target_link_libraries(${PROJECT_NAME} PRIVATE DBFCore)
 
 target_precompile_headers(${PROJECT_NAME} PRIVATE "include/PCH.h")
+# includes <Windows.h> on its own; keep it out of the game headers' precompiled header
+set_source_files_properties("src/engine/Clipboard.cpp" "src/engine/KeyboardLayout.cpp" PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
 #---------------------------------------------------------
 # Post-build copy
@@ -71,4 +98,14 @@ if(DEFINED OUTPUT_FOLDER)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_PDB_FILE:${PROJECT_NAME}>" "${DLL_FOLDER}/$<TARGET_PDB_FILE_NAME:${PROJECT_NAME}>"
         VERBATIM
     )
+    # Our book.swf (built by swf/build-swf.ps1) replaces the vanilla one through the mod folder;
+    # the BSA stays untouched.
+    if(EXISTS "${PROJECT_SOURCE_DIR}/dist/Interface/book.swf")
+        add_custom_command(
+            TARGET "${PROJECT_NAME}" POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${OUTPUT_FOLDER}/Interface"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${PROJECT_SOURCE_DIR}/dist/Interface/book.swf" "${OUTPUT_FOLDER}/Interface/book.swf"
+            VERBATIM
+        )
+    endif()
 endif()

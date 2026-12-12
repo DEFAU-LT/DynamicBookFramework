@@ -36,6 +36,13 @@ if ($LASTEXITCODE -ne 0) { throw "CMake configure failed." }
 cmake --build --preset $Preset 2>&1 | Tee-Object -FilePath $Log -Append | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "Build failed." }
 
+# Core unit tests (pure C++, no game needed)
+$tests = "build\$Preset\DBFTests.exe"
+if (Test-Path $tests) {
+    & $tests 2>&1 | Tee-Object -FilePath $Log -Append | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Unit tests failed." }
+}
+
 $dll = Get-ChildItem "build\$Preset" -Filter *.dll | Select-Object -First 1
 Write-Host "`nBuilt $($dll.FullName)" -ForegroundColor Green
-if ($env:SKYRIM_MODS_FOLDER) { Write-Host "Copied to $env:SKYRIM_MODS_FOLDER\NewMod\SKSE\Plugins" -ForegroundColor Green }
+if ($env:SKYRIM_MODS_FOLDER) { Write-Host "Copied to $env:SKYRIM_MODS_FOLDER\DynamicBookFramework\SKSE\Plugins" -ForegroundColor Green }
