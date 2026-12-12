@@ -1,19 +1,37 @@
-# NewMod — SKSE plugin + reverse engineering workspace
+# Dynamic Book Framework (2.0 rewrite) — SKSE plugin + reverse engineering workspace
 
-Goal: TBD (describe the feature here once decided). Keep it lean: one feature, done cleanly.
+Goal: every Skyrim book editable in-game, typing directly on the page, native feel.
+Read first: `docs/Design.md` (architecture + rules), `docs/BookSystem.md` (engine facts, Ghidra-verified),
+`docs/PreviousAttempts.md` (what failed before - do not repeat), `docs/Spike.md` (current milestone).
+
+## Layout
+- `src/core/`   pure C++ (no CommonLib/Windows): `BookModel` (text, pagination, page window), `HtmlToText`, `Utf`.
+               Unit tested by `tests/` (also compiles with g++: `g++ -std=c++23 -Isrc src/core/*.cpp tests/*.cpp`).
+- `src/engine/` talks to Skyrim: `BookSession` (state), `Flash` (C++ -> book.swf Invoke), `ScaleformApi`
+               (book.swf -> C++ natives), `BookMenuHook` (ProcessMessage vfunc), `EditInput` (keyboard -> field).
+- `src/api/`, `src/features/`: public API for other mods / optional behaviour; depend on engine only.
+- `addons/`: separate mods built on the public API only (first: Journals). See Design.md 3b.
+- Dependency rule: `api, features -> engine -> core`, never backwards.
+- `swf/src/BookMenu.as` our replacement of `__Packages.BookMenu`; `swf/base/book.swf` vanilla base;
+  `swf/build-swf.ps1` (via `build-swf.cmd`) compiles with MTASC, then `SwfSplice` (tools/swfsplice) copies only
+  `__Packages.BookMenu` into vanilla - never ship MTASC/JPEXS output directly (they replace GameDelegate with stubs).
+- Rule: AS natives never Invoke AS; C++ only Invokes AS from UI tasks or ProcessMessage.
+- Before handing over plugin changes: `sh tools/compilecheck/check.sh` (stand-in CommonLib headers,
+  g++ -fsyntax-only) and the core tests (`g++ -std=c++23 -Isrc src/core/*.cpp tests/*.cpp`).
 
 SKSE plugin built on **CommonLibSSE-NG** (alandtse fork v20.0.0, shared at `../Shared/CommonLibSSE-NG`,
-prebuilt bundle at `../Shared/CommonLibSSE-NG-prebuilt/v20.0.0`). One DLL targets SE 1.5.97, AE 1.6.x/1.7.x and VR through Address Library IDs.
+prebuilt bundle at `../Shared/CommonLibSSE-NG-prebuilt/v20.0.0-local`, built with this machine's MSVC). One DLL targets SE 1.5.97, AE 1.6.x/1.7.x and VR through Address Library IDs.
 
-Renaming the mod: change `project(NewMod ...)` in `CMakeLists.txt` and `name` in `vcpkg.json`;
+Renaming the mod: change `project(DynamicBookFramework ...)` in `CMakeLists.txt` and `name` in `vcpkg.json`;
 the DLL, ini and log names follow the CMake project name.
 
 ## Build
 - `scripts/setup.ps1` installs everything and does a first build.
-- Day to day (from a "x64 Native Tools" / VS dev shell): `cmake --preset release && cmake --build --preset release`
+- Day to day: `build.cmd` (or `scripts/build.ps1`) - configures, builds, runs `DBFTests.exe`.
   (`debug` preset builds CommonLib from source; the first build takes ~15 min).
-- Output: `build/<preset>/NewMod.dll`; auto-copied when `SKYRIM_MODS_FOLDER` or `SKYRIM_FOLDER` is set.
-- Logs: `Documents/My Games/Skyrim Special Edition/SKSE/NewMod.log`.
+- Flash side: `swf/build-swf.ps1` after editing `swf/src/BookMenu.as`.
+- Output: `build/<preset>/DynamicBookFramework.dll`; auto-copied when `SKYRIM_MODS_FOLDER` or `SKYRIM_FOLDER` is set.
+- Logs: `Documents/My Games/Skyrim Special Edition/SKSE/DynamicBookFramework.log`.
 
 ## CommonLib conventions (v20)
 - Entry point: `SKSEPluginLoad(const SKSE::LoadInterface* a_skse)`; call `SKSE::Init(a_skse, info)` with an

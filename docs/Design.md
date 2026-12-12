@@ -1,4 +1,4 @@
-# NewMod: editable books, design (v1)
+# Dynamic Book Framework: editable books, design (2.0)
 
 Status: **draft for review**. Engine facts referenced here are in `BookSystem.md`;
 what went wrong before is in `PreviousAttempts.md`.
@@ -38,7 +38,7 @@ export/import to `.txt`, mouse placement of the caret, journal features.
                  └──────────┬───────────────────────────────┬───────────────┘
               calls the 4 vanilla functions                  │ ProcessMessage (hooked)
                             ▼                                ▼
-   ┌──────────────── our book.swf (thin) ──────┐    ┌──────── game/ (C++) ─────────┐
+   ┌──────────────── our book.swf (thin) ──────┐    ┌─────── engine/ (C++) ────────┐
    │ 4 page slots, 1 hidden measuring field,   │◄──►│ BookSession: open book state │
    │ editable field for the active page        │API │ Input: edit mode, key routing│
    └───────────────────────────────────────────┘    │ SwfBridge: the only Flash I/O│
@@ -53,16 +53,54 @@ export/import to `.txt`, mouse placement of the caret, journal features.
 
 ### Folder layout
 ```
-src/core/       Document.h/.cpp  Position.h  EditOps  Layout  Html (import/export)
-src/game/       Hooks  BookSession  SwfBridge  Input  Storage  BookRegistry
-src/Main.cpp    Settings  Log
-swf/            book.swf ActionScript source (.as) + the .fla/.xfl it is compiled from
-dist/           mirror of Data/: Interface/book.swf, SKSE/Plugins/NewMod.ini
-tests/          core tests (doctest), no game needed
+src/core/       pure C++: BookModel (text, pages, page window), HtmlToText, Utf. Unit tested, no game code.
+src/engine/     talks to Skyrim: BookSession, BookMenuHook, Flash (C++ -> swf), ScaleformApi (swf -> C++),
+                EditInput, later Storage (cosave)
+src/api/        public API for other mods (Papyrus + SKSE messages). Built only on engine's public calls.
+src/features/   optional built-in behaviour (edit permissions, handwriting...), each switchable in the ini
+src/Main.cpp    plugin entry, Settings
+swf/            BookMenu.as (our class), base/book.swf (vanilla), build-swf.ps1 (MTASC + SwfSplice)
+tools/swfsplice SwfSplice.exe: puts only our compiled class into vanilla book.swf
+addons/         separate Nexus mods built on the public API (first: Journals)
+tests/          core tests (own mini runner)
 docs/
 ```
+Dependency rule: `api, features -> engine -> core`, never backwards. Add-ons use only `api/`.
+
+## 3b. Framework, API and add-ons
+
+Dynamic Book Framework is released as **one framework mod** (DLL + `book.swf` + ini) that works on its
+own: every book (configurable) can be written in. Content lives in **add-on mods** (`addons/`), each
+mostly an `.esp` + Papyrus scripts, published as separate Nexus pages that require the framework.
+
+Rules that keep the split clean (the 2026 Core + Journal split broke on these):
+1. **The framework owns all state.** Book text, pages and storage exist only in the framework.
+   Add-ons never keep their own copy of a book; they ask and they tell.
+2. **The API is about what, not how.** No Flash or menus. Book functions talk about books; a small
+   open-book view part (page, turn to page, start/stop writing) exists for book menu replacements
+   (Extended Book Menu). v1 (2026-12-12), `include/DynamicBookFrameworkAPI.h`:
+   - text: GetText / GetPlainText / SetText / AppendText / ResetBook / IsEdited (book HTML, UTF-8,
+     vanilla font names, `[pagebreak]`; `core::kBookExport` round-trips exactly)
+   - access: GetAccess / SetAccess (per book, cosave `ACCS`) / CanWrite
+   - open book: GetOpenBook / IsWriting / GetPage / GetPageCount / TurnToPage / StartWriting / StopWriting
+   - events: listeners + SKSE mod events DBF_BookOpened, DBF_BookClosed, DBF_WritingStarted,
+     DBF_WritingStopped, DBF_BookChanged (player edits only, once per writing session)
+   - C++ plugins get it with SKSE messaging (`DBF_API::Request`), book.swf replacements through
+     `_global.skse.plugins.DynamicBookFramework` (GetPage, GetPageCount, TurnToPage, IsWriting,
+     StartWriting, StopWriting). Papyrus (needs the Creation Kit compiler) comes later, same functions.
+   - next: bookmarks (stored as text positions, not pages), close/open the book in the menu.
+3. **Anything that needs C++ stays in the framework** (typing, reflow, fonts, images).
+4. **Versioned.** `GetAPIVersion()`; additions only within a major version.
+5. **Proof:** the Journals add-on must be buildable through the public API alone. If it needs to
+   reach inside, the API is missing something.
 
 ## 4. Document model (`core/`)
+
+> Implemented as `core::RichText` (milestone 3): flat UTF-16 text (`\n` paragraph, `\f` page break,
+> U+FFFC inline image) plus one attribute per character (style index / paragraph alignment / image
+> index). Verified in game: Flash counts an inline image as one character and a paragraph break as
+> one, so Flash offsets are RichText positions. Edited pages are read back from `htmlText`, checked
+> against `text`. Rule: same paragraph inherits the style at the caret; Enter starts a body-style paragraph.
 
 ```cpp
 struct Style  { std::string font; int size; uint32_t color; bool b, i, u; };
@@ -114,8 +152,11 @@ The engine renders book.swf 4 times per frame, calling `ShowPageAtOffset(i)` bef
 
 ## 7. Editing
 
-**Enter/exit:** a hotkey (INI, default `E`) while a book is open. `Esc` leaves edit mode
-(a second `Esc` closes the book as usual).
+**Enter/exit:**
+- **Enter** starts writing (INI-configurable).
+- **Activate** (the player's mapped key, default `E`) also starts writing, but only when the book
+  **can't be taken** (opened from inventory/container). For a world book it stays vanilla **Take**.
+- **Esc** stops writing; a second `Esc` closes the book as usual.
 
 **On enter:**
 1. `ControlMap::AllowTextInput(true)` (character events on).
@@ -143,7 +184,7 @@ what makes it feel fluent. After each change, Flash calls
 ## 8. C++ ↔ Flash API
 
 Flash → C++ goes through functions registered with SKSE's Scaleform interface
-(`_global.skse.plugins.NewMod.*`). C++ → Flash uses `Invoke` on the book movie.
+(`_global.skse.plugins.DynamicBookFramework.*`). C++ → Flash uses `Invoke` on the book movie.
 
 | Direction | Function | Purpose |
 |---|---|---|
@@ -165,9 +206,11 @@ looks up the book with `BookMenu::GetTargetForm()`. So v1 needs no address IDs f
 
 ## 9. Storage (per save)
 
-- Only **edited** books are stored. Key = the book's form, saved as plugin file name + local
-  form ID, so it survives load-order changes.
-- SKSE cosave record per book: format version, key, serialized Document.
+- Only **edited** books are stored. Key = the book's form ID at save time; SKSE's `ResolveFormID`
+  remaps it on load, so load-order changes are handled and books from removed plugins are dropped.
+- All copies of a book share one text (books are base forms, like vanilla). Per-copy text is for
+  Journals later.
+- One SKSE cosave record `BOOK` (unique id `DBF2`, not 1.x's), versioned; format in `core/SaveFormat.h`.
 - On load/revert the session table is cleared and refilled from the cosave.
 - Opening a book: stored Document if present, otherwise import the vanilla text.
 
@@ -175,33 +218,118 @@ looks up the book with `BookMenu::GetTargetForm()`. So v1 needs no address IDs f
 
 | Hook | How | Why |
 |---|---|---|
-| `BookMenu::ProcessMessage` | `write_vfunc(4)` on `RE::VTABLE_BookMenu[0]` | edit-mode input routing, edit hotkey |
-| our `book.swf` | file in `Interface/` | the 4-function contract + slots + measuring |
+| `BookMenu::ProcessMessage` | `write_vfunc(4)` on `RE::VTABLE_BookMenu[0]` | edit-mode input routing, Enter/Activate/Esc |
+| our `book.swf` | `Interface/book.swf` in DynamicBookFramework's own MO2 mod folder (copied by the build) | the 4-function contract + slots + measuring; vanilla file in the BSA untouched |
 | SKSE Scaleform interface | `RegisterScaleformFunctions` | Flash → C++ calls |
 | SKSE Serialization | save/load/revert callbacks | per-save storage |
 
 Compatibility: replacing `book.swf` conflicts with other mods that replace it (e.g. book UI
 overhauls). `bookmenu.swf` stays vanilla in v1.
 
+## 10a. Writing session (milestone 4)
+
+Enter starts a writing session, Esc ends it. One page at a time is the input field; the caret is
+tracked as a document position, so after any reflow or page turn writing resumes in the right place.
+- No scrolling: the page field is pinned at the top; when its text no longer fits (same rule as
+  MeasurePage), book.swf calls `OnPageOverflow` and C++ commits, reflows, and continues at the caret.
+- Arrows past a page edge move to the neighbouring page; Backspace/Delete across an edge edit the
+  neighbouring character in the document.
+- The book only turns when the caret itself lands on a page that is not on screen; C++ sends the
+  vanilla `nextPage`/`prevPage` user event (the hook lets exactly those through) and resumes on TurnPage.
+  Characters typed during the turn are buffered and replayed.
+- Flash may hold one character more than the page (the paragraph it closes): BeginEdit gets the page
+  length, EndEdit reports the extra so it is never added to the book.
+- Selection: Shift+arrows (within the open page), Ctrl+A (the page). Clipboard: Ctrl+C/X/V; a copy
+  made in a book keeps formatting and images, text from other programs takes the style at the caret;
+  pasting is a document edit, so long pastes flow over pages.
+- Undo/redo (Ctrl+Z/Y, core/History): full-document snapshots, 100 steps per open book. Checkpoints
+  before each word, each run of deletions, Enter, cut and paste. The open page is read with PeekEdit,
+  so checkpoints never interrupt typing.
+
+## 10b. Writing modes (decided 2026-12-11)
+
+**Normal mode** (default): complete freedom. Type, delete, insert anywhere, format, undo.
+
+**Hardcore mode** (ini switch, applies to **all books** when on): ink is permanent.
+- Ink dries **immediately**: no Backspace, no Delete, no typing over a selection. Typos stay.
+- New text can only be written **after the last written character** of the book (journal style).
+  Overflow therefore only ever happens at the end of the book.
+- Formatting is still allowed on any text: bold, underline, and **scratching out** (a crossed-out
+  style; Flash has no strikethrough, so the scratch line is drawn by book.swf over the characters).
+- The only undo is loading an earlier save (storage is per save already).
+Implemented as `features/Hardcore` installing `engine::EditRules` (CanDelete / AppendOnly / CanUndo);
+the engine only asks the rules, so the dependency stays features -> engine. Typing, Enter or paste
+anywhere else first moves the caret to the end of the book (turning pages if needed).
+Ink marks (Ctrl+D cross out, Ctrl+Shift+D black out): `CharStyle::ink`, carried through Flash as
+`<A HREF="dbf:cross|black">` (Flash has no strikethrough and `$SkyrimBooks_UnreadableFont` only has
+digits) and drawn by book.swf (`DrawInk`) over the characters, with position-seeded jitter.
+Bold/italic: vanilla book fonts exist only in Normal style (and fontconfig maps `$SkyrimBooks` with a
+forced Normal style). We generate our own Normal/Bold/Italic/BoldItalic copies from the vanilla glyphs
+(tools/fontgen -> swf/fonts/BookFonts.swf, faces DBF_Books / DBF_Handwritten), SwfSplice embeds them in
+book.swf, and bold/italic runs are written with those faces (core/Html ExportFace; book.swf StyledFont).
+The model keeps vanilla face names. fontconfig.txt is not touched.
+Font mods: book.swf compares the width of a test word in `$SkyrimBooks` / `$HandwrittenFont` with our
+copies at every book open; a difference means a font mod replaced the vanilla font, and then bold/italic
+runs stay in the player's font (ExportOptions). Override: iBoldItalicFonts (-1 auto, 0 never, 1 always). Vanilla texts that use <b>/<i>
+(~110) now show them as written.
+
+## 10c. Shortcuts (configurable)
+
+`[Shortcuts]` in DynamicBookFramework.ini: `sBold = Ctrl+B` etc. Ctrl is required, Shift/Alt
+optional; the key is the character the keyboard layout produces (Skyrim sends Ctrl+letter as the
+letter), so layouts like AZERTY work. Ctrl+Alt without a binding types (AltGr characters).
+Commands: select all, copy, cut, paste, undo, redo, bold, italic, underline, scratch.
+
+
+## 10d. Books that already have text (decided 2026-12-12)
+
+ini `iLoreBooks`, for every book, note and letter that has visible text when found (blank books are
+always editable): 0 fully editable (default), 1 add only, 2 read-only.
+- **Add only**: the original text is locked. Writing starts after it; typing, Enter or paste inside it
+  first moves the caret to its end; Backspace/Delete/Cut never remove it. Formatting and ink marks
+  (bold, scratch out...) still work on it. Locked length = `core::LockedLength` (the untouched start of
+  the original; shorter only if the book was edited freely before the setting changed).
+- **Read-only**: Enter does nothing.
+- Independent of the writing mode: hardcore + add only = write only at the end of the book.
+- Mods override single books (`core::Access`, API in milestone 5), stored per save in the cosave
+  record `ACCS` next to `BOOK`.
+
+## 10e. Bookmarks (2026-12-12)
+
+Ribbons in a book, stored per save (cosave record `BMRK`), per book form. A bookmark is a spot in
+the text (between two characters), not a page number: pages move when the player writes, a font mod
+changes letter widths, or a mod changes the text. It sticks to the text right after it
+(`core::FollowEdit`, decided 2026-12-12 with the user after testing): anything inserted in front of it,
+also exactly at its spot (typing, Enter), pushes it along with that text; when its text is deleted it
+stays where the text was. Exception: a bookmark at the very end of the book stays at the start of what
+is written there (a journal's next entry). Ambiguous edits (repeating letters) are read the way that
+keeps the bookmark with its text. Optional label and color
+(0xRRGGBB) for the book menu.
+- API: GetBookmarkCount / GetBookmark (label, page when open, color) / AddBookmark (open book; a page
+  that has one keeps it) / RemoveBookmark / GoToBookmark; event DBF_BookmarksChanged.
+- book.swf replacements: GetBookmarks() -> [{page, label, color}], AddBookmark(page, label, color),
+  RemoveBookmark(index), GoToBookmark(index).
+- Framework shortcuts: Ctrl+M bookmark on / off, Ctrl+Shift+M next bookmark. While writing they use
+  the cursor (bookmark exactly there; the cursor jumps to the next one). While reading there is no
+  cursor: the open spread (marked at the top of the left page; the book turns to the next one).
+  Drawing ribbons is the book menu's job (Extended Book Menu).
+
 ## 11. Build order (each step: works, committed, pushed)
 
-| # | Milestone | Done when |
+| # | Milestone | Status |
 |---|---|---|
-| 0 | Scaffolding: folders, core lib target, doctest, shared CommonLib bundle | `build.cmd` builds plugin + runs tests |
-| 1 | **Spike**: our book.swf shows pages from C++; edit hotkey types into the left page; each keystroke logged in C++ | confirms Char events reach the book movie and that typing feels right |
-| 2 | Core: Document, Html import/export, EditOps, Layout with fake measurer + tests | tests pass |
-| 3 | Read-only books on the new system (pagination via MeasurePage, turns, notes) | vanilla books look identical to vanilla |
-| 4 | Editing with re-flow (overflow/underflow, caret follows, page turn while typing) | can write 10 pages smoothly |
-| 5 | Cosave storage | edits survive save/load, other saves unaffected |
-| 6 | Clipboard, undo, polish | |
+| 0 | Scaffolding: core lib, tests, shared CommonLib bundle, swf build (MTASC + SwfSplice) | done |
+| 1 | Spike: C++-owned pages, Enter/Esc editing, reflow on Esc, caret keys | done, works in game |
+| 2 | **Save per save game** (cosave): edited books survive save/load | done, works in game |
+| 3 | **Keep formatting and images**: RichText (core/RichText, core/Html), save format v2 | done, works in game |
+| 4 | **Native editing**: both pages, live reflow while typing, caret crosses pages, mouse, undo, clipboard | keyboard writing, selection, clipboard, undo work in game; mouse to be discussed when we get there |
+| 4b | Hardcore mode (10b), formatting shortcuts, configurable shortcuts (10c) | built, testing |
+| 5 | Public API (Papyrus + SKSE messages) + first add-on: Journals | |
+| 6 | Release 2.0 on the existing Nexus page (1.x kept under old files, not save-compatible) | |
 
-The spike (1) comes first on purpose: it tests the riskiest assumptions in one evening before
-anything is built on them.
-
-## 12. Risks / to confirm in the spike
-- SKSE registers its Scaleform functions in the book movie (`book.swf` is loaded through the same
-  `LoadMovie` SKSE hooks, so expected yes).
-- Char events reach BookMenu's ProcessMessage with `AllowTextInput` on.
-- The hidden measuring field matches the page field exactly (same size, format, embedded fonts).
+## 12. Risks
+Confirmed by the spike: SKSE natives exist in book.swf; Char events reach the field (via our input
+sink, not the menu); measuring matches the page; GFx ignores raw key events for this movie (caret keys
+are done in AS). Still open:
 - Render-target resolution and text sharpness on the 3D page.
 - `<img>` inside text fields and how it affects measuring (images are a later milestone).

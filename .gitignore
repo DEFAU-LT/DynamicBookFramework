@@ -28,3 +28,7 @@ extern/
 
 # build logs
 build.log
+build-swf.log
+
+# built swf (swf/build-swf.ps1)
+dist/
