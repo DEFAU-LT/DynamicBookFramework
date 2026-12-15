@@ -8,9 +8,15 @@ Write in Skyrim's books, on the page itself. Full rewrite of Dynamic Book Framew
 ## Requirements (players)
 - SKSE64, [Address Library for SKSE Plugins](https://www.nexusmods.com/skyrimspecialedition/mods/32444)
 - One DLL for Skyrim SE 1.5.97, AE 1.6.x / 1.7.x and VR
+- Optional: SKSE Menu Framework (settings page); Open Animation Replacer and Offset Movement Animation (run
+  Nemesis or Pandora) for the reading and writing animations
+
+## Blank books
+Tanning rack: **Blank Journal** (1 Leather + 4 Roll of Paper) and **Blank Note** (1 Roll of Paper). Rename it on the settings
+page (My books). `DynamicBookFramework.esp` (ESL-flagged, written by `tools/makeesp/make_esp.py`) holds them.
 
 ## Settings
-In game: **SKSE Menu Framework** (optional) > Dynamic Book Framework > Settings / Shortcuts / Create a book. Changes apply
+In game: **SKSE Menu Framework** (optional) > Dynamic Book Framework > Settings / Shortcuts / My books (create a book with any look you carry, rename your books). Changes apply
 at once and are saved to the ini.
 
 `Data/SKSE/Plugins/DynamicBookFramework.ini` (created on first run)
@@ -21,6 +27,7 @@ at once and are saved to the ini.
 | `iLoreBooks` | `0` | books that already have text: 0 editable, 1 add only (original locked), 2 read-only |
 | `iBoldItalicFonts` | `-1` | bold/italic font copies: -1 auto (off with font mods), 0 never, 1 always |
 | `bHardcore` | `false` | permanent ink: no delete/cut/undo, writing only at the end of the book |
+| `bInkAndQuill` | `false` | writing needs an Inkwell and a Quill in the inventory (not used up) |
 | `[Shortcuts] sBold` ... | `Ctrl+B` ... | every editing shortcut, `Ctrl(+Shift/Alt)+letter` |
 | `bDebug` | `false` | extra logging |
 
@@ -53,7 +60,6 @@ Use a different location with the `COMMONLIB_SSE_FOLDER` environment variable.
 ├── src/api/, src/features/ public API for other mods / optional behaviour
 ├── swf/                    BookMenu.as + vanilla base book.swf + build-swf.ps1
 ├── tools/swfsplice/        SwfSplice.exe: puts our compiled class into vanilla book.swf
-├── addons/                 separate add-on mods built on the API (Journals)
 ├── tests/                  unit tests for src/core
 ├── tools/addrlib.py        Address Library lookups (ID <-> address)
 ├── tools/ghidra/           Ghidra labelling script + CommonLib ID/name table

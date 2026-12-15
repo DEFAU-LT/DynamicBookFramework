@@ -96,6 +96,13 @@ namespace engine::CreatedBooks
         return g_books.contains(a_book);
     }
 
+    RE::FormID TemplateOf(RE::FormID a_book)
+    {
+        std::scoped_lock lock(g_lock);
+        const auto       it = g_books.find(a_book);
+        return it == g_books.end() ? 0 : it->second.templateID;
+    }
+
     bool SetTitle(RE::FormID a_book, std::string_view a_title)
     {
         auto* book = RE::TESForm::LookupByID<RE::TESObjectBOOK>(a_book);

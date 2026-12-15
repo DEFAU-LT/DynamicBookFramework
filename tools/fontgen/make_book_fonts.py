@@ -2,6 +2,7 @@
 
     python make_book_fonts.py <fonts_en.swf> <out BookFonts.swf> [preview.png]
     python make_book_fonts.py --books <swf>:<font> --handwritten <swf>:<font> <out> [preview.png]
+    python make_book_fonts.py --books <swf>:<font> --books <swf>:<font> ... --handwritten ... <out>
 
 Reads SkyrimBooks_Gaelic and SkyrimBooks_Handwritten_Bold (DefineFont3) from the vanilla
 fonts_en.swf (Skyrim - Interface.bsa), or with --books / --handwritten the fonts a UI overhaul maps
@@ -9,6 +10,11 @@ $SkyrimBooks / $HandwrittenFont to in its fontconfig.txt (DefineFont2 or 3, from
 the book.swf built with that file is the overhaul's patch. It writes a small SWF holding, for each:
     Normal, Bold, Italic, BoldItalic
 named DBF_Books / DBF_Handwritten. SwfSplice adds these tags to book.swf.
+
+Several --books (or --handwritten): one patch for a font mod whose installer offers several fonts
+(Quill...). They are named DBF_Books, DBF_Books2, DBF_Books3... in the order given; book.swf uses
+the one whose widths match what $SkyrimBooks maps to (BookMenu.MatchingCopy). Give the vanilla font
+first (fonts_en.swf:SkyrimBooks_Gaelic), so the patch also serves players without the mod's fonts.
 
     italic: slant of 12 degrees (exact: Bezier curves stay Bezier curves under a shear)
     bold:   outlines grown by EM/30 the way FreeType's FT_Outline_EmboldenXY does it,
@@ -375,7 +381,7 @@ def build_font(font_id, name, src, bold, italic):
     out += b"".join(encoded)
     out += struct.pack("<%dH" % n, *src["codes"])
     out += struct.pack("<HHh", src["ascent"], src["descent"], src["leading"])
-    out += struct.pack("<%dh" % n, *advances)
+    out += struct.pack("<%dh" % n, *(max(-32768, min(32767, a)) for a in advances))  # a font's widest glyphs, widened
     for s in shapes:
         out += write_rect(*bounds(s))
     out += src["kerning"] if bold is False else widen_kerning(src["kerning"])
@@ -458,24 +464,30 @@ def load_fonts(wanted):
 
 
 def main(argv):
-    sources, rest, i = {}, [], 0
+    lists, rest, i = {"DBF_Books": [], "DBF_Handwritten": []}, [], 0
     while i < len(argv):
         if argv[i] in ("--books", "--handwritten"):
             path, _, name = argv[i + 1].rpartition(":")
-            sources["DBF_Books" if argv[i] == "--books" else "DBF_Handwritten"] = (path, name)
+            lists["DBF_Books" if argv[i] == "--books" else "DBF_Handwritten"].append((path, name))
             i += 2
         else:
             rest.append(argv[i])
             i += 1
-    if len(sources) not in (0, 2) or not (1 <= len(rest) - (0 if sources else 1) <= 2):
+    given = any(lists.values())
+    if (given and not all(lists.values())) or not (1 <= len(rest) - (0 if given else 1) <= 2):
         raise SystemExit(__doc__)
-    if not sources:  # vanilla: both from fonts_en.swf
+    if not given:  # vanilla: both from fonts_en.swf
         fonts_en = rest.pop(0)
-        sources = {new: (fonts_en, src) for src, new in SOURCES}
+        lists = {new: [(fonts_en, src)] for src, new in SOURCES}
+    # DBF_Books, DBF_Books2, ...: the names book.swf looks for
+    sources = {}
+    for base, entries in lists.items():
+        for n, entry in enumerate(entries, 1):
+            sources[base if n == 1 else "%s%d" % (base, n)] = entry
     out_path, preview_path = rest[0], rest[1] if len(rest) > 1 else None
     loaded = load_fonts(set(sources.values()))
     tags, previews, font_id = [], [], 1
-    for new_name in ("DBF_Books", "DBF_Handwritten"):
+    for new_name in sources:
         src = loaded[sources[new_name]]
         for bold, italic, label in ((False, False, "Normal"), (True, False, "Bold"), (False, True, "Italic"), (True, True, "BoldItalic")):
             payload, shapes = build_font(font_id, new_name, src, bold, italic)

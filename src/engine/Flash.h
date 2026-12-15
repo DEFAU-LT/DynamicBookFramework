@@ -58,7 +58,6 @@ namespace engine::Flash
 
     // Raw input for the focused edit field.
     void SetFocus(RE::GFxMovieView* a_movie, bool a_focus);
-    void SendKey(RE::GFxMovieView* a_movie, RE::GFxKey::Code a_key, bool a_down);
     void SendChar(RE::GFxMovieView* a_movie, std::uint32_t a_char);
 
     // Mouse: the caret position (Flash characters) nearest to a point of slot a_slot's page, the point

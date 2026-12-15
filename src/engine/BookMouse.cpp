@@ -1,7 +1,7 @@
+#include "engine/Addons.h"
 #include "engine/BookMouse.h"
 
 #include "Settings.h"
-#include "engine/BookNotes.h"
 #include "engine/BookScene.h"
 #include "engine/BookSession.h"
 
@@ -85,14 +85,8 @@ namespace engine::BookMouse
         }
         if (button->IsDown()) {
             g_lastPress = Clock::now().time_since_epoch().count();
-            if (ShiftDown()) {
-                g_lastNotesPress = Clock::now().time_since_epoch().count();
-                BookNotes::Click(code == kRightButton);  // a note over the left / right page, or the previous / next one
-                return true;
-            }
-            if (BookNotes::IsUpForInput()) {
-                g_lastNotesPress = Clock::now().time_since_epoch().count();
-                BookNotes::CloseSoon();  // a click without Shift sends the note away (and does nothing else)
+            if (Addons::OnMouse(code == kRightButton, ShiftDown())) {
+                g_lastNotesPress = Clock::now().time_since_epoch().count();  // Shift+click (notes), or a click sending one away
                 return true;
             }
             if (code == kLeftButton) {

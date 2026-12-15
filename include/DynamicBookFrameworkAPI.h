@@ -28,7 +28,7 @@
 
 namespace DBF_API
 {
-    inline constexpr std::uint32_t kVersion = 7;  // 2: KeepFillHints, 3: page pictures, 4: book codex, 5: marks with their own fonts, 6: SetBookCodex2, 7: picture layers
+    inline constexpr std::uint32_t kVersion = 8;  // 2: KeepFillHints, 3: page pictures, 4: book codex, 5: marks with their own fonts, 6: SetBookCodex2, 7: picture layers, 8: book menu add-ons
     inline constexpr const char*   kPluginName = "DynamicBookFramework";
     inline constexpr std::uint32_t kRequestMessage = 0x44424632;  // 'DBF2'
 
@@ -98,6 +98,53 @@ namespace DBF_API
     // "DBF_BookOpened", "DBF_BookClosed", "DBF_WritingStarted", "DBF_WritingStopped",
     // "DBF_BookChanged", "DBF_BookmarksChanged", "DBF_FillEnter", "DBF_FillDone" (sender: the book).
     using Listener = void (*)(Event a_event, std::uint32_t a_book, void* a_user);
+
+    // Version 8: a book menu add-on (e.g. Side Notes: notes and codices laid on any book). Implemented by the
+    // add-on, registered once (RegisterAddon, at kPostLoad or later); the framework calls it from the book
+    // menu: the book's events, input, the page images it draws, writing on what it shows. Every call is on
+    // the main / UI thread unless marked. Defaults: nothing taken, nothing drawn.
+    class IBookAddon
+    {
+    public:
+        virtual void OnBookClosing() {}  // the book's first kHide, while it can still redraw its pages
+        virtual void OnBookClosed() {}   // the session closed
+        virtual void OnMenuGone() {}     // the menu is removed: anything attached to its model goes now
+        virtual void OnClosingSwing() {}  // the book starts closing: what lies on it swings away
+        virtual void OnPageTurn() {}     // the spread changes (a spare page image is needed for the turn)
+        virtual void OnFrame(float) {}   // every frame of the open book
+        virtual void OnNoteRead(void*) {}  // a vanilla note has opened (its RE::NiAVObject*, e.g. its pose)
+
+        virtual bool OnMouse(bool, bool) { return false; }  // INPUT THREAD: (right button, Shift) pressed; true: taken
+        virtual bool TakesClick() { return false; }         // a plain click on the book; true: taken
+        virtual bool TakesKey(void*) { return false; }      // INPUT THREAD: an RE::InputEvent*; true: keys go to the add-on's edit
+
+        // The page image of a_slot (0-3) as the add-on draws it (HTML for the page's text field; its own
+        // buffer, valid until the next call); nullptr: not the add-on's.
+        virtual const char16_t* SlotHtml(std::int32_t) { return nullptr; }
+        // The book's page a_page (0-3) draws plain paper while the add-on shows its image a_image.
+        virtual bool CoversPage(std::int32_t /*a_page*/, std::int32_t /*a_image*/, std::int32_t /*a_renderTargets*/) { return false; }
+
+        // Writing (Enter with what the add-on shows lying on the book): the framework's editor in a slot of
+        // the add-on's (BeginSlotEdit), its keys, formats, undo and copy/paste.
+        virtual bool WantsWriting() { return false; }
+        virtual bool StartWriting() { return false; }
+        virtual void StopWriting() {}
+        virtual void OnOverflow() {}  // the edited text no longer fits its page
+        virtual void RestoreDraft(const char* /*a_html*/, std::size_t /*a_caret*/) {}  // undo / redo: put this in the edit
+        virtual bool IsWriting() { return false; }  // ANY THREAD
+
+        // Codices (SetBookCodex*, forwarded to the add-on that browses them: Side Notes). true: taken.
+        virtual bool SetCodex(const char* /*a_id*/, const char* /*a_model*/, const char* /*a_image*/, float /*a_width*/, float /*a_height*/,
+            const PictureLayer* /*a_layers*/, std::int32_t /*a_layerCount*/, const PageMark2* /*a_marks*/, std::int32_t /*a_count*/,
+            const char* const* /*a_fonts*/, std::int32_t /*a_fontCount*/, std::uint32_t /*a_color*/, bool /*a_relevant*/)
+        {
+            return false;
+        }
+        virtual void RemoveCodex(const char* /*a_id*/) {}  // nullptr: all
+
+    protected:
+        ~IBookAddon() = default;
+    };
 
     class IFramework1
     {
@@ -242,6 +289,32 @@ namespace DBF_API
         virtual bool SetBookCodex3(const char* a_id, const char* a_model, const char* a_image, float a_width, float a_height,
             const PictureLayer* a_layers, std::int32_t a_layerCount, const PageMark2* a_marks, std::int32_t a_count, const char* const* a_fonts,
             std::int32_t a_fontCount, std::uint32_t a_color, bool a_relevant) = 0;
+
+        // --- version 8 ---------------------------------------------------------------------------
+        // Book menu add-ons (IBookAddon above) and the services they draw with. MAIN/UI THREAD.
+        virtual bool RegisterAddon(IBookAddon* a_addon) = 0;  // kept for the session
+        [[nodiscard]] virtual bool         IsNoteOpen() const = 0;  // the open item is a note read on its own (one page)
+        [[nodiscard]] virtual std::int32_t SlotForSide(std::int32_t a_side) const = 0;  // the page image (0-3) the open spread's side uses; -1: none
+        [[nodiscard]] virtual std::uint32_t GetEditKey() const = 0;  // the key that starts writing (DXScanCode; the player's setting)
+        virtual void RefreshSlots() = 0;  // the book asks for every slot's text again (SlotHtml)
+        // a picture in a slot (as ShowPagePicture3, but by slot: a spare one an add-on draws)
+        virtual bool ShowSlotPicture(std::int32_t a_slot, const char* a_image, float a_width, float a_height, const PictureLayer* a_layers,
+            std::int32_t a_layerCount, const PageMark2* a_marks, std::int32_t a_count, const char* const* a_fonts, std::int32_t a_fontCount,
+            std::uint32_t a_color, bool a_backdrop) = 0;
+        virtual void HideSlotPicture(std::int32_t a_slot) = 0;  // -1: all
+        // The framework's editor in a slot (its keys, formats, undo, copy/paste): caret and page length in
+        // characters (SIZE_MAX: all). EndSlotEdit: what it holds (HTML, UTF-8), length needed; its caret.
+        virtual bool        BeginSlotEdit(std::int32_t a_slot, std::size_t a_caret, std::size_t a_length) = 0;
+        virtual std::size_t EndSlotEdit(char* a_html, std::size_t a_size, std::size_t* a_caret) = 0;
+        virtual void        SetEditFocus(bool a_focus) = 0;
+        // How many characters of a_html's text fit on one page of the open book; the HTML a page of it shows
+        // (UTF-16, as SlotHtml returns), length needed.
+        virtual std::size_t FitOnPage(const char* a_html) = 0;
+        virtual std::size_t PageHtml(const char* a_html, char16_t* a_out, std::size_t a_size) = 0;
+        // Notes pinned to books that a save from before Side Notes kept in the framework: (book, note) pairs,
+        // FormIDs of this game; taken once (the framework forgets them). Returns how many pairs there are;
+        // a_pairs nullptr: only counts them (nothing taken).
+        virtual std::size_t TakeLegacyNotePins(std::uint32_t* a_pairs, std::size_t a_maxPairs) = 0;
 
     protected:
         ~IFramework1() = default;

@@ -46,6 +46,8 @@ class BookMenu extends MovieClip
 	var bEditInk: Boolean;   // the page being edited has crossed / blacked out text
 	var bBooksCopies: Boolean;        // bold/italic use DBF_Books (vanilla book font active)
 	var bHandwrittenCopies: Boolean;  // bold/italic use DBF_Handwritten
+	var strBooksCopy: String;         // which: DBF_Books, or DBF_Books2... in a font patch with several
+	var strHandwrittenCopy: String;
 
 	function BookMenu()
 	{
@@ -59,6 +61,8 @@ class BookMenu extends MovieClip
 		bEditInk = false;
 		bBooksCopies = true;
 		bHandwrittenCopies = true;
+		strBooksCopy = "DBF_Books";
+		strHandwrittenCopy = "DBF_Handwritten";
 		ReferenceText_mc = ReferenceTextInstance;
 		RefTextFieldTextFormat = ReferenceText_mc.PageTextField.getTextFormat();
 		// Style of a new paragraph started with Enter: the page's normal text, left aligned.
@@ -103,11 +107,14 @@ class BookMenu extends MovieClip
 			Slots[0].PageTextField.htmlText = "DynamicBookFramework.dll is not loaded.<br><br>" + astrText;
 			return;
 		}
-		// Our bold/italic copies match the vanilla fonts exactly; a different width means a font mod
-		// replaced the vanilla font, and bold/italic must stay in the player's font.
-		var bBooksVanilla: Boolean = SameWidth("$SkyrimBooks", "DBF_Books");
-		var bHandwrittenVanilla: Boolean = SameWidth("$HandwrittenFont", "DBF_Handwritten");
-		var iCopies: Number = api.OnBookOpen(astrText, abNote, bBooksVanilla, bHandwrittenVanilla);
+		// Our bold/italic copies match their font exactly: the one whose width is the mapped font's is
+		// used (vanilla's, or one of a font patch's); none: a font without copies, bold/italic stay in
+		// the player's font.
+		var strBooks: String = MatchingCopy("$SkyrimBooks", "DBF_Books");
+		var strHandwritten: String = MatchingCopy("$HandwrittenFont", "DBF_Handwritten");
+		strBooksCopy = strBooks != "" ? strBooks : "DBF_Books";
+		strHandwrittenCopy = strHandwritten != "" ? strHandwritten : "DBF_Handwritten";
+		var iCopies: Number = api.OnBookOpen(astrText, abNote, strBooks != "", strHandwritten != "", strBooksCopy, strHandwrittenCopy);
 		bBooksCopies = (iCopies & 1) != 0;
 		bHandwrittenCopies = (iCopies & 2) != 0;
 	}
@@ -588,16 +595,27 @@ class BookMenu extends MovieClip
 	// The font that has bold / italic copies for a vanilla book font (when they are in use).
 	function StyledFont(astrFont: String): String
 	{
-		if (astrFont == "$HandwrittenFont" || astrFont == "$HandwrittenBold" || astrFont == "SkyrimBooks_Handwritten_Bold" || astrFont == "DBF_Handwritten")
-			return bHandwrittenCopies ? "DBF_Handwritten" : astrFont;
-		if (astrFont == undefined || astrFont == null || astrFont == "" || astrFont == "$SkyrimBooks" || astrFont == "SkyrimBooks_Gaelic" || astrFont == "DBF_Books")
-			return bBooksCopies ? "DBF_Books" : astrFont;
+		if (astrFont == "$HandwrittenFont" || astrFont == "$HandwrittenBold" || astrFont == "SkyrimBooks_Handwritten_Bold" || astrFont.indexOf("DBF_Handwritten") == 0)
+			return bHandwrittenCopies ? strHandwrittenCopy : astrFont;
+		if (astrFont == undefined || astrFont == null || astrFont == "" || astrFont == "$SkyrimBooks" || astrFont == "SkyrimBooks_Gaelic" || astrFont.indexOf("DBF_Books") == 0)
+			return bBooksCopies ? strBooksCopy : astrFont;
 		return astrFont;  // other fonts (Daedric, Dwemer...) have no copies: unchanged
 	}
 
-	function SameWidth(astrFace: String, astrCopy: String): Boolean
+	// The copy (astrBase, astrBase + "2", "3"...: those this movie has) drawn as wide as astrFace; "": none.
+	function MatchingCopy(astrFace: String, astrBase: String): String
 	{
-		return Math.abs(TextWidth(astrFace) - TextWidth(astrCopy)) < 0.5;
+		var iFace: Number = TextWidth(astrFace);
+		var iMissing: Number = TextWidth("DBF_NoSuchFont");  // what a face this movie lacks measures
+		for (var i: Number = 1; i <= 16; i++) {
+			var strCopy: String = i == 1 ? astrBase : astrBase + i;
+			var iCopy: Number = TextWidth(strCopy);
+			if (i > 1 && Math.abs(iCopy - iMissing) < 0.5)
+				break;  // no more copies
+			if (Math.abs(iFace - iCopy) < 0.5)
+				return strCopy;
+		}
+		return "";
 	}
 
 	function TextWidth(astrFace: String): Number

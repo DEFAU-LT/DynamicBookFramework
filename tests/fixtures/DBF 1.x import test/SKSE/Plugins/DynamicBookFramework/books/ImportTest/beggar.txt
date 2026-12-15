@@ -1,1 +1,0 @@
-BEGGAR PRINCE FROM 1.x: replaces your text only with "Replace" ticked.

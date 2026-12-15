@@ -1,8 +1,11 @@
 #include "engine/Storage.h"
 
 #include "core/SaveFormat.h"
-#include "engine/BookNotes.h"
+#include "engine/BlankBooks.h"
 #include "engine/CreatedBooks.h"
+
+#include <map>
+#include <utility>
 
 namespace engine::Storage
 {
@@ -20,7 +23,60 @@ namespace engine::Storage
         constexpr std::uint32_t kAccessVersion = 1;
         constexpr std::uint32_t kBookmarksRecord = FourCC("BMRK");
         constexpr std::uint32_t kCreatedRecord = FourCC("CBOK");
-        constexpr std::uint32_t kNotesRecord = FourCC("NOTS");  // notes pinned to books (BookNotes)
+        constexpr std::uint32_t kSparesRecord = FourCC("BSPR");  // the blank books' spares (BlankBooks)
+        constexpr std::uint32_t kNotesRecord = FourCC("NOTS");  // notes pinned to books, before Side Notes (kept for it)
+        constexpr std::uint32_t kNotesVersion = 1;
+
+        std::mutex                                       g_legacyLock;
+        std::vector<std::pair<RE::FormID, RE::FormID>>   g_legacyPins;  // (book, note), this game's FormIDs
+
+        // record: u32 books; per book: u32 book, u32 notes, u32 note...
+        void SaveLegacyPins(SKSE::SerializationInterface* a_intfc)
+        {
+            std::scoped_lock lock(g_legacyLock);
+            if (g_legacyPins.empty() || !a_intfc->OpenRecord(kNotesRecord, kNotesVersion)) {
+                return;
+            }
+            std::map<RE::FormID, std::vector<RE::FormID>> books;
+            for (const auto& [book, note] : g_legacyPins) {
+                books[book].push_back(note);
+            }
+            a_intfc->WriteRecordData(static_cast<std::uint32_t>(books.size()));
+            for (const auto& [book, notes] : books) {
+                a_intfc->WriteRecordData(book);
+                a_intfc->WriteRecordData(static_cast<std::uint32_t>(notes.size()));
+                for (const auto note : notes) {
+                    a_intfc->WriteRecordData(note);
+                }
+            }
+        }
+
+        void LoadLegacyPins(SKSE::SerializationInterface* a_intfc, std::uint32_t a_version)
+        {
+            if (a_version != kNotesVersion) {
+                return;
+            }
+            std::scoped_lock lock(g_legacyLock);
+            std::uint32_t    books = 0;
+            a_intfc->ReadRecordData(books);
+            for (std::uint32_t i = 0; i < books; ++i) {
+                RE::FormID    book = 0, bookNow = 0;
+                std::uint32_t notes = 0;
+                a_intfc->ReadRecordData(book);
+                a_intfc->ReadRecordData(notes);
+                const bool known = a_intfc->ResolveFormID(book, bookNow);
+                for (std::uint32_t n = 0; n < notes; ++n) {
+                    RE::FormID note = 0, noteNow = 0;
+                    a_intfc->ReadRecordData(note);
+                    if (known && a_intfc->ResolveFormID(note, noteNow)) {
+                        g_legacyPins.emplace_back(bookNow, noteNow);
+                    }
+                }
+            }
+            if (!g_legacyPins.empty()) {
+                logger::info("Load: {} notes pinned to books (kept for Side Notes)", g_legacyPins.size());
+            }
+        }
 
         std::mutex                                     g_lock;
         std::unordered_map<RE::FormID, core::RichText> g_books;
@@ -119,6 +175,7 @@ namespace engine::Storage
         void OnSave(SKSE::SerializationInterface* a_intfc)
         {
             CreatedBooks::Save(a_intfc, kCreatedRecord);  // first: the books themselves
+            BlankBooks::Save(a_intfc, kSparesRecord);
             std::vector<core::StoredBook> books;
             {
                 std::scoped_lock lock(g_lock);
@@ -135,7 +192,7 @@ namespace engine::Storage
             logger::info("Save: {} edited books ({} bytes)", books.size(), bytes.size());
             SaveAccess(a_intfc);
             SaveBookmarks(a_intfc);
-            BookNotes::Save(a_intfc, kNotesRecord);  // after CBOK: the notes are created books
+            SaveLegacyPins(a_intfc);  // until Side Notes takes them
         }
 
         void OnLoad(SKSE::SerializationInterface* a_intfc)
@@ -155,8 +212,12 @@ namespace engine::Storage
                     CreatedBooks::Load(a_intfc, version, length);
                     continue;
                 }
+                if (type == kSparesRecord) {
+                    BlankBooks::Load(a_intfc, version, length);
+                    continue;
+                }
                 if (type == kNotesRecord) {
-                    BookNotes::Load(a_intfc, version, length);
+                    LoadLegacyPins(a_intfc, version);
                     continue;
                 }
                 if (type != kBooksRecord) {
@@ -201,7 +262,11 @@ namespace engine::Storage
         void OnRevert(SKSE::SerializationInterface*)
         {
             CreatedBooks::Revert();
-            BookNotes::Revert();
+            BlankBooks::Revert();
+            {
+                std::scoped_lock legacy(g_legacyLock);
+                g_legacyPins.clear();
+            }
             std::scoped_lock lock(g_lock);
             g_books.clear();
             g_access.clear();
@@ -277,5 +342,17 @@ namespace engine::Storage
         } else {
             g_bookmarks[a_book] = std::move(a_marks);
         }
+    }
+
+    std::vector<std::pair<RE::FormID, RE::FormID>> TakeLegacyNotePins()
+    {
+        std::scoped_lock lock(g_legacyLock);
+        return std::exchange(g_legacyPins, {});
+    }
+
+    std::size_t LegacyNotePinCount()
+    {
+        std::scoped_lock lock(g_legacyLock);
+        return g_legacyPins.size();
     }
 }

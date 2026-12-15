@@ -162,6 +162,23 @@ TEST(Rich_BoldItalicUseEmbeddedCopies)
     CHECK(modded.find(u"DBF_Handwritten") != std::u16string::npos);
 }
 
+TEST(Rich_FontPatchCopies)
+{
+    // a font patch with several copies: book.swf names the matching one (Quill's Asteroidea: DBF_Books3)
+    const auto doc = ImportHtml(u"plain <b>bold</b> <font face='$HandwrittenFont'><i>hand</i></font>");
+    ExportOptions options;
+    options.booksFace = u"DBF_Books3";
+    options.handwrittenFace = u"DBF_Handwritten2";
+    const auto html = ExportHtml(doc, 0, doc.Size(), options);
+    CHECK(html.find(u"FACE=\"DBF_Books3\"><B>bold") != std::u16string::npos);
+    CHECK(html.find(u"FACE=\"DBF_Handwritten2\"><I>hand") != std::u16string::npos);
+    // read back from Flash: the vanilla faces again
+    bool       ok = false;
+    const auto back = ImportFlashPage(html, FlashPlainText(doc, 0, doc.Size()), CharStyle{}, ok);
+    CHECK(ok);
+    CHECK(back.SameContent(doc));
+}
+
 TEST(Html_WholeBookRoundTrip)
 {
     // what the API hands to other mods must read back identically

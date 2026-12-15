@@ -30,3 +30,8 @@ the same copies made from their fonts, which may be DefineFont2 (converted to De
 
 Put the result in `swf/fonts/patches/<overhaul>/BookFonts.swf`; build-swf builds a book.swf from it
 (`dist/patches/<overhaul>/Interface/book.swf`). That book.swf is the overhaul's patch.
+
+A font mod whose installer offers several fonts gets one patch with all of them: repeat --books /
+--handwritten (vanilla first). They are named DBF_Books, DBF_Books2... and book.swf uses the one whose
+width matches the mapped font. The patches and their commands: swf/fonts/patches/<name>/README.md.
+Fonts with glyph advances too wide for bold are clamped (Rosemary Roman).

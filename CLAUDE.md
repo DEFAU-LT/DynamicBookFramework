@@ -10,7 +10,6 @@ Read first: `docs/Design.md` (architecture + rules), `docs/BookSystem.md` (engin
 - `src/engine/` talks to Skyrim: `BookSession` (state), `Flash` (C++ -> book.swf Invoke), `ScaleformApi`
                (book.swf -> C++ natives), `BookMenuHook` (ProcessMessage vfunc), `EditInput` (keyboard -> field).
 - `src/api/`, `src/features/`: public API for other mods / optional behaviour; depend on engine only.
-- `addons/`: separate mods built on the public API only (first: Journals). See Design.md 3b.
 - Dependency rule: `api, features -> engine -> core`, never backwards.
 - `swf/src/BookMenu.as` our replacement of `__Packages.BookMenu`; `swf/base/book.swf` vanilla base;
   `swf/build-swf.ps1` (via `build-swf.cmd`) compiles with MTASC, then `SwfSplice` (tools/swfsplice) copies only
