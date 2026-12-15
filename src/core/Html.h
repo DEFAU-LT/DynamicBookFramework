@@ -30,6 +30,10 @@ namespace core
         bool booksCopies{ true };
         bool handwrittenCopies{ true };
         bool pageBreaks{ false };  // write '\f' as a "[pagebreak]" paragraph (whole books, API)
+        // which copies: a font patch's book.swf may hold several (DBF_Books2...: the font mod's choices),
+        // book.swf names the one that matches (the strings must outlive the options)
+        std::u16string_view booksFace{ u"DBF_Books" };
+        std::u16string_view handwrittenFace{ u"DBF_Handwritten" };
     };
 
     // A whole book for other mods: vanilla font names, page breaks kept. ImportHtml reads it back.

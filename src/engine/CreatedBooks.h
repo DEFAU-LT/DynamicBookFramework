@@ -18,6 +18,7 @@ namespace engine::CreatedBooks
     RE::TESObjectBOOK* Create(const RE::TESObjectBOOK* a_template, std::string_view a_title);
 
     [[nodiscard]] bool IsCreated(RE::FormID a_book);
+    [[nodiscard]] RE::FormID TemplateOf(RE::FormID a_book);  // the book it looks like; 0: none, or not a created book
     bool               SetTitle(RE::FormID a_book, std::string_view a_title);  // main thread
     [[nodiscard]] std::size_t Count();
 

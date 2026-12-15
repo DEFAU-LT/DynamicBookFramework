@@ -1,12 +1,10 @@
+#include "engine/Addons.h"
 #include "engine/BookMenuHook.h"
 
-#include "engine/NoteOverlay.h"
-#include "engine/PageDiagnostics.h"
 
 #include "Settings.h"
 #include "engine/BookAnimations.h"
 #include "engine/BookMouse.h"
-#include "engine/BookNotes.h"
 #include "engine/BookSession.h"
 #include "engine/FillSession.h"
 
@@ -53,13 +51,13 @@ namespace engine::BookMenuHook
                     // the first kHide starts the book's closing (the note swings away meanwhile); the
                     // last one (closeMenu set) or a forced one removes the menu and the note with it
                     if (type == Type::kForceHide || a_this->GetRuntimeData().closeMenu) {
-                        NoteOverlay::Reset();
+                        Addons::OnMenuGone();
                     }
                     if (session.IsOpen()) {
-                        BookNotes::OnBookClosing();  // while the book can still redraw its pages
+                        Addons::OnBookClosing();  // while the book can still redraw its pages
                     }
                     session.OnMenuClose();
-                    BookNotes::OnBookClose();
+                    Addons::OnBookClosed();
                     BookAnimations::Clear();
                     BookMouse::OnMenuHide(a_this);
                     break;
@@ -129,8 +127,7 @@ namespace engine::BookMenuHook
             {
                 _original(a_this, a_interval, a_currentTime);
                 BookSession::Get().Tick();
-                NoteOverlay::Tick(a_interval);
-                BookNotes::Tick();  // after it: a note that has just landed lets the next click through
+                Addons::OnFrame(a_interval);
             }
 
             static inline REL::Relocation<decltype(Thunk)> _original;
@@ -161,8 +158,7 @@ namespace engine::BookMenuHook
                 auto&      own = g_pageOwn[i];
                 auto*      material = static_cast<RE::BSLightingShaderMaterialBase*>(base);
                 const auto image = own.value_or(material->diffuseRenderTargetSourceIndex);
-                const bool covered = (i == 1 && data.numRenderTargets >= 2 && NoteOverlay::CoversRightPageImage()) ||
-                                     (image >= 0 && NoteOverlay::ShowsOwnImage(image));
+                const bool covered = Addons::CoversPage(i, image, static_cast<int>(data.numRenderTargets));
                 if (covered) {
                     if (!own) {
                         own = material->diffuseRenderTargetSourceIndex;
@@ -191,20 +187,15 @@ namespace engine::BookMenuHook
                 if (data.bookModel.get() != seen) {
                     seen = data.bookModel.get();
                     frames = 0;
-                    if (seen) {
-                        PageDiagnostics::ArmSoon();  // bDebug: record a frame of this book's pages ([diag])
-                    }
                 }
-                PageDiagnostics::BeginFrame(a_this);
                 // (again later: on a fast machine 150 frames may come before the unfolding ends)
                 if (seen && data.isNote && !data.closeMenu) {
                     ++frames;
                     if (frames == 150 || frames == 400 || frames == 900) {
-                        NoteOverlay::CapturePose(seen);
+                        Addons::OnNoteRead(seen);
                     }
                 }
                 _original(a_this);
-                PageDiagnostics::EndFrame();
             }
 
             static inline REL::Relocation<decltype(Thunk)> _original;

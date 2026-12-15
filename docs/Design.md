@@ -61,7 +61,6 @@ src/features/   optional built-in behaviour (edit permissions, handwriting...), 
 src/Main.cpp    plugin entry, Settings
 swf/            BookMenu.as (our class), base/book.swf (vanilla), build-swf.ps1 (MTASC + SwfSplice)
 tools/swfsplice SwfSplice.exe: puts only our compiled class into vanilla book.swf
-addons/         separate Nexus mods built on the public API (first: Journals)
 tests/          core tests (own mini runner)
 docs/
 ```
@@ -274,7 +273,14 @@ runs stay in the player's font (ExportOptions). Override: iBoldItalicFonts (-1 a
 UI overhauls that map the book fonts elsewhere get a patch: the same copies made from their fonts
 (tools/fontgen --books/--handwritten, DefineFont2 or 3), in swf/fonts/patches/<overhaul>/BookFonts.swf;
 build-swf builds one book.swf per patch (dist/patches/<overhaul>/Interface/book.swf), installed over
-DBF's. First: Oathvein UI (Trattatello). Vanilla texts that use <b>/<i>
+DBF's. Patches (2026-12-15): Trattatello (Oathvein, Edge, Norden, Vel'dun UI: the same font_trattatello.swf),
+Sovngarde (Drukaatie Burti), Quill (all its choices: 3 book fonts, 3 handwritings). A patch holds several
+copies, vanilla's first (DBF_Books, DBF_Books2...; tools/fontgen with several --books/--handwritten): book.swf
+uses the one whose width matches the mapped font (BookMenu.MatchingCopy) and hands its name to the plugin
+(OnBookOpen args 4-5 -> ExportOptions booksFace/handwrittenFace). So one patch serves a font mod whose
+installer only changes fontconfig.txt, and a wrong patch costs nothing. The FOMOD (fomod/, package.cmd)
+recommends the patch whose font file is installed (fileDependency), else none. No patch: Untarnished UI,
+Dragonborn UI, NORDIC UI, Scribes of Skyrim's other choices, the Oblivion font replacer (vanilla book fonts). Vanilla texts that use <b>/<i>
 (~110) now show them as written.
 
 ## 10c. Shortcuts (configurable)
@@ -342,7 +348,24 @@ what the game reads for a form without a plugin is never shown; its original tex
 Created books are never removed (fact 8). Other mods reading a created book's text through
 GetDescription get nothing for now (a GetDescription hook could serve it later).
 API: CreateBook(template, title) (main thread) / SetBookTitle / IsCreatedBook. In game: SKSE Menu
-Framework > Dynamic Book Framework > Create a book (title + a carried book to copy the look of).
+Framework > Dynamic Book Framework > My books (title + a carried book to copy the look of; rename), for
+looks the crafted blanks do not offer.
+Blank books (2026-12-15, engine/BlankBooks): DynamicBookFramework.esp (tools/makeesp, now with
+Skyrim.esm as master) holds DBF_BlankJournal (0x801, looks like JournalLowPoly01) and DBF_BlankNote
+(0x802, Note01), crafted at the tanning rack (DBF_RecipeBlankJournal: 1 Leather + 4 Roll of Paper;
+DBF_RecipeBlankNote: 1 Roll of Paper; listed once the player has paper). Every copy of a plugin item
+shares one text, so the player never gets the blank: each recipe's createdItem is pointed (at
+runtime) at a spare created book templated on the blank and named like it; crafting hands it over
+directly (one item arrives, so HUD mods that announce every new item show one notification), and the
+TESContainerChangedEvent of its arrival makes the next spare. The two spares are in the co-save
+(BSPR) and reused on load while unused; on revert the recipes point back at the blanks until
+kPostLoadGame / kNewGame. Fallbacks (one notification more): a blank that reaches the player (older
+save, console) is replaced by a created book per copy; a crafted spare handed out a second time
+(should the crafting menu keep its first createdItem) keeps one copy, the others become books.
+Names: crafted books keep the blank's name; the settings page (My books) renames any created book
+the player carries.
+Optional [General] bInkAndQuill: StartWriting (book or note, not puzzles) needs Skyrim.esm Inkwell01
+(0x4C3C6) and Quill01 (0x4C3C8) carried, not used up.
 Catalog of looks (decided 2026-12-12): belongs to Extended Book Menu, with real 3D previews drawn by
 the game (always the installed meshes / texture overhauls; flat cover images would be guesses). The
 framework will then add an API listing every distinct look loaded by the game (model + texture swap +
@@ -480,34 +503,24 @@ and attach it under bookModel.
 Symptom: on some tomes (Conjuration, Restoration) under a Mage Script puzzle the right page image was
 black with one diagonal line of paper. RenderPagesToTargets (AE 51052) does, for each page image
 0x69+i: ImageSpaceManager effect 0x22 copies the paper (runtime pageTexture) into it (the call at
-+0x6C), ShowPageAtOffset(i), SetRenderTarget, Display. Measured (engine/PageDiagnostics): before the
++0x6C), ShowPageAtOffset(i), SetRenderTarget, Display. Measured (a diagnostic build, since removed): before the
 first copy no primitive topology is set and the effect sets triangle list; before a later copy
 Scaleform has left line strip after drawing the previous page, and the effect keeps it (the renderer's
 state cache believes triangle list is still set): the paper quad is drawn as its outline and diagonal.
 Which topology Scaleform leaves depends on what it drew last, hence the tome and text dependence.
-Fix (AE, always on): the call at +0x6C is hooked; before each later copy the topology is set to the
-one the first copy used (triangle list).
+Fix (engine/PageFix; SE and AE, always on; not VR): the paper copy's call (AE +0x6C, found by its
+bytes) is hooked; before each later copy the topology is set to the one the first copy used
+(triangle list).
 Wrong leads, removed: a dead pageTexture pointer (Faster Textures), shared page materials, clipped
 text fields, clearing the targets (transparent, then opaque), the blending.
-Diagnostic (bDebug only): ~90 frames after a book opens or a note is laid, one frame is logged with
-`[diag]`: the pages' materials and flags, the D3D11 state (target, blend, depth/stencil, rasterizer,
-viewport, scissor, topology, layout, buffers, shaders, texture/sampler 0) before and after each paper
-copy, and 12 pixels of each page image. At most 12 records a session.
+The `[diag]` diagnostic that found this was removed on 2026-12-15.
 
-## 10m. Books from 1.x (2026-12-13)
+## 10m. Books from 1.x (2026-12-13; removed 2026-12-15)
 
-Settings menu "Books from 1.x", `engine/Migration` (format: `core/OldBooks`, tested). 1.x kept, in
-Data/SKSE/Plugins/DynamicBookFramework/: any .ini (subfolders too) with [Books] <title> = <file>.txt,
-the text in books/<file>.txt (plain lines / HTML, "[bookmarkN]" lines), each save's entries in
-";;SAVE_BLOCK ID PARENT;;" .. ";;END_SAVE_DATA;;" blocks, and _SaveHistory.log (ID, PARENT per save).
-A book showed the text outside blocks plus the blocks of the loaded save and its ancestors.
-- The menu lists the 1.x saves (newest first; the current character's first: the save file name's
-  second part, e.g. DDC6E878, from SKSE kPreLoadGame / kSaveGame), or none (only the text outside
-  blocks). The player picks the save the story continues from.
-- Import (main thread): per mapping, the book of that name (Skyrim's books, case-insensitive), the
-  assembled text, its [bookmarkN] lines removed and kept as bookmarks ("Bookmark N") at the start of
-  the line that followed; HTML imported like a vanilla description; stored like a written book (cosave),
-  bookmarks replaced. Books already written in with 2.0 are skipped unless "Replace" is ticked.
+There was an importer (settings menu "Books from 1.x", engine/Migration, core/OldBooks) for the text
+1.x kept in Data/SKSE/Plugins/DynamicBookFramework/ (.ini mappings, books/*.txt, save blocks). Removed:
+a player who wants an old book back creates a book and pastes the text (the installer says so). The
+code is in git history (before 2026-12-15).
 
 ## 10n. Reading and writing animations (2026-12-13, through Offset Movement Animation 2026-12-14)
 
@@ -594,7 +607,7 @@ note item in the inventory.
 | 3 | **Keep formatting and images**: RichText (core/RichText, core/Html), save format v2 | done, works in game |
 | 4 | **Native editing**: both pages, live reflow while typing, caret crosses pages, mouse, undo, clipboard | keyboard writing, selection, clipboard, undo work in game; mouse to be discussed when we get there |
 | 4b | Hardcore mode (10b), formatting shortcuts, configurable shortcuts (10c) | built, testing |
-| 5 | Public API (Papyrus + SKSE messages) + first add-on: Journals | |
+| 5 | Public API (SKSE messages); the Journals add-on was replaced by crafted blank books (10f) | done |
 | 6 | Release 2.0 on the existing Nexus page (1.x kept under old files, not save-compatible) | |
 
 ## 12. Risks
@@ -603,3 +616,12 @@ sink, not the menu); measuring matches the page; GFx ignores raw key events for 
 are done in AS). Still open:
 - Render-target resolution and text sharpness on the 3D page.
 - `<img>` inside text fields and how it affects measuring (images are a later milestone).
+
+## Game versions (2026-12-15)
+One DLL (CommonLibSSE-NG) for SE 1.5.97, AE 1.6 / 1.7 and VR. Two places call the game by Address Library
+ID, mapped AE -> SE with alandtse/skyrim_vr_address_library se_ae.csv (consecutive IDs in this range,
+function sizes agree on both sides):
+- BookMenu page rendering: AE 51052 = SE 50121. The paper copy's call inside it is found by its bytes
+  (`lea r9d,[reg+first page]` ... `mov edx,0x22` ... `call`), AE at +0x6C; not found: no fix, a warning.
+- BookMenu::PreloadImagesFromText: AE 51055 = SE 50124. Called only if it starts with `test r8d,r8d`.
+VR: both skipped (its book menu was not looked at). Tested in game: AE 1.7.104 only.

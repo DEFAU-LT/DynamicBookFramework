@@ -2,7 +2,7 @@
 
 #include "Settings.h"
 #include "engine/Books.h"
-#include "engine/Migration.h"
+#include "engine/CreatedBooks.h"
 #include "features/Hardcore.h"
 
 // SKSEMenuFramework.h includes <windows.h>: keep it in this file only, after the game headers.
@@ -107,117 +107,69 @@ namespace features::SettingsMenu
             if (ImGui::Button((keyLabel + "##editKey").c_str())) {
                 g_capturingKey = true;
             }
-            Tooltip("Press this key in an open book to start typing on the page. Esc stops.");
+            Tooltip("Press it in an open book to write. Esc stops.");
+
+            if (ImGui::Checkbox("Use the mouse", &settings.mouse)) {
+                Changed();
+            }
+            Tooltip("Click to place the cursor, drag to select, double-click a word.");
+
+            if (ImGui::Checkbox("Needs an inkwell and a quill", &settings.inkAndQuill)) {
+                Changed();
+            }
+            Tooltip("You can only write while carrying an Inkwell and a Quill. They are not used up.");
 
             if (ImGui::Checkbox("Hardcore: permanent ink", &settings.hardcore)) {
                 Hardcore::Apply();
                 Changed();
             }
-            Tooltip(
-                "Ink dries at once: no Backspace, Delete, Cut or Undo, and new text only after the last written word.\n"
-                "Bold, italic, crossing out and blacking out still work. Loading a save is the only undo.");
+            Tooltip("No Backspace, Delete, Cut or Undo, and you can only write at the end of the book.\n"
+                    "Bold, italic and crossing out still work.");
 
-            static const char* const kLoreBooks[] = { "Editable", "Add only (original text locked)", "Read-only" };
-            ImGui::SetNextItemWidth(320.0f);
+            static const char* const kLoreBooks[] = { "Editable", "Add only", "Read-only" };
+            ImGui::SetNextItemWidth(200.0f);
             if (ImGui::Combo("Books that already have text", &settings.loreBooks, kLoreBooks, 3)) {
                 Changed();
             }
-            Tooltip(
-                "Lore books, notes and letters you find. Blank books are always editable.\n"
-                "Add only: you can write after the original text and format it, but not change it.\n"
-                "Other mods can still set single books differently. Applies the next time a book is opened.");
+            Tooltip("Books, notes and letters you find.\n"
+                    "Add only: you can write after the original text, not change it.\n"
+                    "Your own books are always editable.");
 
             ImGui::SeparatorText("Fonts");
             static const char* const kFonts[] = { "Automatic", "Never", "Always" };
             int fontChoice = settings.fontCopies + 1;
-            ImGui::SetNextItemWidth(320.0f);
-            if (ImGui::Combo("Bold and italic letters", &fontChoice, kFonts, 3)) {
+            ImGui::SetNextItemWidth(200.0f);
+            if (ImGui::Combo("Bold and italic", &fontChoice, kFonts, 3)) {
                 settings.fontCopies = fontChoice - 1;
                 Changed();
             }
-            Tooltip(
-                "Bold and italic use copies of the vanilla book fonts that come with this mod.\n"
-                "Automatic: not when a font mod replaced the book font (bold and italic then stay in that font).");
-
-            if (ImGui::Checkbox("Mouse", &settings.mouse)) {
-                Changed();
-            }
-            Tooltip(
-                "Click the text to write there, drag to select, double-click to select a word.\n"
-                "Pages turn with the keys. Takes effect the next time a book opens.");
-
-            ImGui::SeparatorText("Note laid on a book (e.g. a codex)");
-            ImGui::TextDisabled("Moves live: lay a note on a book (the codex, or Shift+click), then adjust.");
-            ImGui::SetNextItemWidth(320.0f);
-            if (ImGui::DragFloat3("Left page note (outward, toward you, up)", settings.noteLeftOffset.data(), 0.05f, -20.0f, 20.0f, "%.2f")) {
-                Changed();
-            }
-            Tooltip("Where a note on the left page (your notes on a book, Shift+Left click) sits.");
-            ImGui::SetNextItemWidth(320.0f);
-            if (ImGui::DragFloat3("Right page note (right, toward you, up)", settings.noteOffset.data(), 0.05f, -20.0f, 20.0f, "%.2f")) {
-                Changed();
-            }
-            ImGui::SetNextItemWidth(320.0f);
-            if (ImGui::SliderFloat("Browsing: over the note under it", &settings.noteBrowseLift, 0.0f, 10.0f, "%.2f")) {
-                Changed();
-            }
-            Tooltip("While browsing (Shift+click with a note up), the next note swings in on top of the one there:\n"
-                    "this is how much nearer to you it lies until the one under it is gone. Raise it if they clip.");
-            ImGui::SetNextItemWidth(320.0f);
-            if (ImGui::SliderFloat("Size", &settings.noteScale, 0.2f, 3.0f, "%.2f")) {
-                Changed();
-            }
-            ImGui::SetNextItemWidth(320.0f);
-            if (ImGui::SliderFloat("Lean back (degrees)", &settings.noteTilt, -60.0f, 60.0f, "%.1f")) {
-                Changed();
-            }
-            ImGui::SetNextItemWidth(320.0f);
-            if (ImGui::SliderFloat("Turn (degrees)", &settings.noteTurn, -180.0f, 180.0f, "%.1f")) {
-                Changed();
-            }
-            ImGui::SetNextItemWidth(320.0f);
-            if (ImGui::SliderFloat("Swing on/off (seconds)", &settings.noteSlideSeconds, 0.1f, 3.0f, "%.2f")) {
-                Changed();
-            }
-            ImGui::SetNextItemWidth(320.0f);
-            if (ImGui::SliderFloat("Swing away as the book closes (seconds)", &settings.noteCloseSeconds, 0.1f, 3.0f, "%.2f")) {
-                Changed();
-            }
-
-            ImGui::SeparatorText("Notes on books");
-            if (ImGui::Checkbox("Each new note uses up a roll of paper", &settings.notesUsePaper)) {
-                Changed();
-            }
-            Tooltip(
-                "Shift+Left / Shift+Right click in a book lays a note on it; Enter writes on it.\n"
-                "Off: a single Roll of Paper in your pack is enough for any number of notes.");
+            Tooltip("Automatic is right for most setups: bold and italic turn off by themselves\n"
+                    "with a font mod this mod has no patch for.");
 
             ImGui::SeparatorText("Animations");
             if (ImGui::Checkbox("Read and write in the world", &settings.animations)) {
                 Changed();
             }
-            Tooltip(
-                "Your character holds a book while reading and writes in it while writing,\n"
-                "standing or sitting. Needs Open Animation Replacer, and Skyrim Souls RE\n"
-                "(or another mod that unpauses menus) to be seen: the book menu pauses the game.");
+            Tooltip("Your character holds the book and writes in it.\n"
+                    "Needs Open Animation Replacer, and an unpaused-menus mod (like Skyrim Souls RE) to be seen.");
 
             ImGui::SeparatorText("Troubleshooting");
             if (ImGui::Checkbox("Extra logging", &settings.debug)) {
                 Changed();
             }
-            Tooltip("Writes every key and page change to DynamicBookFramework.log.");
+            Tooltip("More detail in DynamicBookFramework.log, for bug reports.");
 
             ImGui::Spacing();
-            if (ImGui::Button("Reset all settings to defaults")) {
+            if (ImGui::Button("Reset to defaults")) {
                 settings.ResetToDefaults();
                 Hardcore::Apply();
                 FillShortcutText();
                 Changed();
             }
-            ImGui::TextDisabled("Changes apply at once and are saved to DynamicBookFramework.ini.");
+            ImGui::TextDisabled("Changes apply at once.");
         }
 
-        // --- Create a book (for players without a journal add-on, and for testing) -------------
+        // --- Create a book: a new book that looks like any book you carry ----------------------
         struct BookChoice
         {
             RE::FormID  id;
@@ -235,7 +187,7 @@ namespace features::SettingsMenu
                 for (const auto& [item, data] : player->GetInventory([](RE::TESBoundObject& a_item) { return a_item.GetFormType() == RE::FormType::Book; })) {
                     if (item && data.first > 0) {
                         const char* name = item->GetName();
-                        g_lookChoices.push_back({ item->GetFormID(), std::format("{} ({:08X})", name && *name ? name : "?", item->GetFormID()) });
+                        g_lookChoices.push_back({ item->GetFormID(), name && *name ? name : "?" });
                     }
                 }
             }
@@ -243,11 +195,85 @@ namespace features::SettingsMenu
             g_lookIndex = 0;
         }
 
+        // --- Rename: books you crafted or created ----------------------------------------------
+        std::vector<BookChoice> g_ownBooks;
+        int                     g_ownIndex = 0;
+        std::array<char, 128>   g_renameTo{};
+        std::string             g_renameStatus;
+
+        void RefreshOwnBooks()
+        {
+            g_ownBooks.clear();
+            if (auto* player = RE::PlayerCharacter::GetSingleton()) {
+                for (const auto& [item, data] : player->GetInventory([](RE::TESBoundObject& a_item) {
+                         return a_item.GetFormType() == RE::FormType::Book && engine::CreatedBooks::IsCreated(a_item.GetFormID());
+                     })) {
+                    if (item && data.first > 0) {
+                        const char* name = item->GetName();
+                        g_ownBooks.push_back({ item->GetFormID(), name && *name ? name : "?" });
+                    }
+                }
+            }
+            std::ranges::sort(g_ownBooks, {}, &BookChoice::name);
+            g_ownIndex = 0;
+            g_renameTo = {};
+            if (!g_ownBooks.empty()) {
+                std::snprintf(g_renameTo.data(), g_renameTo.size(), "%s", g_ownBooks[0].name.c_str());
+            }
+        }
+
+        void RenderRename()
+        {
+            ImGui::SeparatorText("Rename a book");
+            if (g_ownBooks.empty()) {
+                RefreshOwnBooks();
+            }
+            if (g_ownBooks.empty()) {
+                ImGui::TextDisabled("Carry a book you crafted or created here to rename it.");
+            } else {
+                g_ownIndex = std::clamp(g_ownIndex, 0, static_cast<int>(g_ownBooks.size()) - 1);
+                ImGui::SetNextItemWidth(320.0f);
+                if (ImGui::BeginCombo("Book", g_ownBooks[g_ownIndex].name.c_str())) {
+                    for (int i = 0; i < static_cast<int>(g_ownBooks.size()); ++i) {
+                        ImGui::PushID(i);
+                        if (ImGui::Selectable(g_ownBooks[i].name.c_str(), i == g_ownIndex)) {
+                            g_ownIndex = i;
+                            std::snprintf(g_renameTo.data(), g_renameTo.size(), "%s", g_ownBooks[i].name.c_str());
+                        }
+                        ImGui::PopID();
+                    }
+                    ImGui::EndCombo();
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Refresh##own")) {
+                RefreshOwnBooks();
+            }
+            if (g_ownBooks.empty()) {
+                return;
+            }
+            ImGui::SetNextItemWidth(320.0f);
+            ImGui::InputText("New name", g_renameTo.data(), g_renameTo.size());
+            ImGui::BeginDisabled(g_renameTo[0] == '\0');
+            if (ImGui::Button("Rename")) {
+                const RE::FormID  id = g_ownBooks[g_ownIndex].id;
+                const std::string name = g_renameTo.data();
+                g_ownBooks[g_ownIndex].name = name;
+                g_renameStatus.clear();
+                SKSE::GetTaskInterface()->AddTask([id, name] {
+                    g_renameStatus = engine::CreatedBooks::SetTitle(id, name) ? std::format("Renamed to '{}'.", name) : "The book could not be renamed.";
+                });
+            }
+            ImGui::EndDisabled();
+            if (!g_renameStatus.empty()) {
+                ImGui::TextDisabled("%s", g_renameStatus.c_str());
+            }
+        }
+
         void __stdcall RenderCreate()
         {
-            ImGui::TextWrapped(
-                "Makes a new, empty book that belongs to this save game. It looks like a book you carry (model, weight, "
-                "tome or note). Write in it like any other book.");
+            ImGui::SeparatorText("Create a book");
+            ImGui::TextWrapped("A new, empty book that looks like one you carry. Blank journals and notes can also be crafted at a tanning rack.");
             ImGui::Spacing();
             ImGui::SetNextItemWidth(320.0f);
             ImGui::InputText("Title", g_newTitle.data(), g_newTitle.size());
@@ -256,15 +282,17 @@ namespace features::SettingsMenu
                 RefreshLookChoices();
             }
             if (g_lookChoices.empty()) {
-                ImGui::TextColored(kYellow, "Carry at least one book: the new book copies its look.");
+                ImGui::TextColored(kYellow, "Carry at least one book to copy its look.");
             } else {
                 g_lookIndex = std::clamp(g_lookIndex, 0, static_cast<int>(g_lookChoices.size()) - 1);
                 ImGui::SetNextItemWidth(320.0f);
                 if (ImGui::BeginCombo("Looks like", g_lookChoices[g_lookIndex].name.c_str())) {
                     for (int i = 0; i < static_cast<int>(g_lookChoices.size()); ++i) {
+                        ImGui::PushID(i);
                         if (ImGui::Selectable(g_lookChoices[i].name.c_str(), i == g_lookIndex)) {
                             g_lookIndex = i;
                         }
+                        ImGui::PopID();
                     }
                     ImGui::EndCombo();
                 }
@@ -275,10 +303,10 @@ namespace features::SettingsMenu
             }
 
             ImGui::BeginDisabled(g_lookChoices.empty() || g_newTitle[0] == '\0');
-            if (ImGui::Button("Create and add to my inventory")) {
-                const RE::FormID look = g_lookChoices[g_lookIndex].id;
+            if (ImGui::Button("Create")) {
+                const RE::FormID  look = g_lookChoices[g_lookIndex].id;
                 const std::string title = g_newTitle.data();
-                g_createStatus = "Creating...";
+                g_createStatus.clear();
                 SKSE::GetTaskInterface()->AddTask([look, title] {
                     const auto id = engine::Books::CreateBook(look, title);
                     auto*      book = id ? RE::TESForm::LookupByID<RE::TESObjectBOOK>(id) : nullptr;
@@ -287,7 +315,7 @@ namespace features::SettingsMenu
                         player->AddObjectToContainer(book, nullptr, 1, nullptr);
                         RE::SendHUDMessage::ShowInventoryChangeMessage(book, 1, true, true);  // as picking it up
                         RE::SendUIMessage::SendInventoryUpdateMessage(player, book);
-                        g_createStatus = std::format("Created '{}' ({:08X}) and added it to your inventory.", title, id);
+                        g_createStatus = std::format("'{}' is in your inventory.", title);
                     } else {
                         g_createStatus = "The book could not be created (see DynamicBookFramework.log).";
                     }
@@ -297,81 +325,15 @@ namespace features::SettingsMenu
             if (!g_createStatus.empty()) {
                 ImGui::TextDisabled("%s", g_createStatus.c_str());
             }
-        }
 
-        // --- 1.x books ---
-        std::optional<engine::Migration::Scan> g_oldScan;
-        int                                    g_oldSave = 0;
-        bool                                   g_oldReplace = false;
-        std::mutex                             g_oldLock;
-        std::string                            g_oldStatus;  // g_oldLock
-
-        void __stdcall RenderMigration()
-        {
-            ImGui::TextWrapped(
-                "Brings the books you wrote with Dynamic Book Framework 1.x into this save. 1.x kept the text in files next to "
-                "the plugin (SKSE/Plugins/DynamicBookFramework), with each save's entries apart; 2.0 keeps it in the save. "
-                "Pick the 1.x save your story continues from: its text and bookmarks are imported into the books of the same name.");
             ImGui::Spacing();
-            if (!g_oldScan || ImGui::Button("Look again")) {
-                g_oldScan = engine::Migration::Look();
-                g_oldSave = 0;
-            }
-            const auto& scan = *g_oldScan;
-            if (!scan.found) {
-                ImGui::TextColored(kYellow, "No 1.x files found (Data/SKSE/Plugins/DynamicBookFramework).");
-                return;
-            }
-            ImGui::Text("%zu book(s) with a text file, %zu save(s) in the 1.x history.", scan.books, scan.saves.size());
-            if (scan.books == 0) {
-                return;
-            }
-            std::vector<std::string> names;
-            names.reserve(scan.saves.size() + 1);
-            for (const auto& save : scan.saves) {
-                names.push_back(save.thisCharacter ? save.id + "  (this character)" : save.id);
-            }
-            names.push_back("None: only the text outside save entries");
-            g_oldSave = std::clamp(g_oldSave, 0, static_cast<int>(names.size()) - 1);
-            ImGui::SetNextItemWidth(520.0f);
-            if (ImGui::BeginCombo("1.x save", names[g_oldSave].c_str())) {
-                for (int i = 0; i < static_cast<int>(names.size()); ++i) {
-                    if (ImGui::Selectable(names[i].c_str(), i == g_oldSave)) {
-                        g_oldSave = i;
-                    }
-                }
-                ImGui::EndCombo();
-            }
-            ImGui::Checkbox("Replace books already written in with 2.0", &g_oldReplace);
-            if (ImGui::Button("Import into this save")) {
-                const std::string id = g_oldSave < static_cast<int>(scan.saves.size()) ? scan.saves[g_oldSave].id : std::string();
-                const bool        replace = g_oldReplace;
-                {
-                    std::scoped_lock lock(g_oldLock);
-                    g_oldStatus = "Importing...";
-                }
-                SKSE::GetTaskInterface()->AddTask([id, replace] {
-                    const auto  result = engine::Migration::Import(id, replace);
-                    std::string status = std::format("{} book(s) imported, {} bookmark(s).", result.imported, result.bookmarks);
-                    for (const auto& why : result.skipped) {
-                        status += "\nSkipped " + why;
-                    }
-                    std::scoped_lock lock(g_oldLock);
-                    g_oldStatus = std::move(status);
-                });
-            }
-            std::scoped_lock lock(g_oldLock);
-            if (!g_oldStatus.empty()) {
-                ImGui::TextWrapped("%s", g_oldStatus.c_str());
-            }
+            RenderRename();
         }
 
         void __stdcall RenderShortcuts()
         {
             auto& settings = Settings::Get();
-            ImGui::TextWrapped(
-                "Ctrl plus a letter or digit, optionally with Shift or Alt, e.g. Ctrl+Shift+B. The letter is the one your keyboard "
-                "types, so on AZERTY Ctrl+Z is the key labelled Z.");
+            ImGui::TextWrapped("Ctrl + a letter or number, with Shift or Alt if you like (Ctrl+Shift+B). Uses the letter your keyboard types.");
             ImGui::Spacing();
 
             for (std::size_t i = 0; i < kCommandCount; ++i) {
@@ -391,7 +353,7 @@ namespace features::SettingsMenu
                 }
                 if (g_shortcutInvalid[i]) {
                     ImGui::SameLine();
-                    ImGui::TextColored(kRed, "not a shortcut (kept %s)", core::ToString(settings.shortcuts[i]).c_str());
+                    ImGui::TextColored(kRed, "not valid (keeping %s)", core::ToString(settings.shortcuts[i]).c_str());
                 } else {
                     for (std::size_t j = 0; j < kCommandCount; ++j) {
                         if (j != i && settings.shortcuts[j] == settings.shortcuts[i]) {
@@ -416,8 +378,7 @@ namespace features::SettingsMenu
         SKSEMenuFramework::SetSection("Dynamic Book Framework");
         SKSEMenuFramework::AddSectionItem("Settings", RenderWriting);
         SKSEMenuFramework::AddSectionItem("Shortcuts", RenderShortcuts);
-        SKSEMenuFramework::AddSectionItem("Create a book", RenderCreate);
-        SKSEMenuFramework::AddSectionItem("Books from 1.x", RenderMigration);
+        SKSEMenuFramework::AddSectionItem("My books", RenderCreate);
         g_inputHook = SKSEMenuFramework::AddInputEvent(OnInput);
         logger::info("In-game settings added to SKSE Menu Framework");
     }

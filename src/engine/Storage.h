@@ -27,4 +27,9 @@ namespace engine::Storage
     // Bookmarks per book, stored per save. Empty removes them.
     core::Bookmarks FindBookmarks(RE::FormID a_book);
     void            SetBookmarks(RE::FormID a_book, core::Bookmarks a_marks);
+
+    // Notes pinned to books, from a save made before Side Notes ("NOTS"): kept and written back until
+    // Side Notes takes them (API TakeLegacyNotePins), then forgotten. (book, note) pairs.
+    std::vector<std::pair<RE::FormID, RE::FormID>> TakeLegacyNotePins();
+    [[nodiscard]] std::size_t                      LegacyNotePinCount();
 }

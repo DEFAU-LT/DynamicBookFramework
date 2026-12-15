@@ -1,18 +1,19 @@
+#include "engine/Addons.h"
 #include "engine/BookSession.h"
 
 #include "Settings.h"
 #include "core/Html.h"
 #include "core/Utf.h"
 #include "engine/Clipboard.h"
-#include "engine/BookNotes.h"
 #include "engine/BookScene.h"
 #include "engine/Books.h"
 #include "engine/CreatedBooks.h"
 #include "engine/EditRules.h"
 #include "engine/Events.h"
+#include "engine/FailSound.h"
 #include "engine/FillSession.h"
-#include "engine/NoteOverlay.h"
 #include "engine/Flash.h"
+#include "engine/InkAndQuill.h"
 #include "engine/Storage.h"
 
 #include <utility>
@@ -44,13 +45,18 @@ namespace engine
 
     // ------------------------------------------------------------------ book.swf natives
 
-    int BookSession::OnBookOpen(std::u16string_view a_html, bool a_isNote, bool a_booksVanilla, bool a_handwrittenVanilla)
+    int BookSession::OnBookOpen(std::u16string_view a_html, bool a_isNote, bool a_booksVanilla, bool a_handwrittenVanilla,
+        std::u16string a_booksFace, std::u16string a_handwrittenFace)
     {
         std::scoped_lock lock(_lock);
 
         const int mode = Settings::Get().fontCopies;
         _export.booksCopies = mode > 0 || (mode < 0 && a_booksVanilla);
         _export.handwrittenCopies = mode > 0 || (mode < 0 && a_handwrittenVanilla);
+        _booksFace = a_booksFace.empty() ? u"DBF_Books" : std::move(a_booksFace);
+        _handwrittenFace = a_handwrittenFace.empty() ? u"DBF_Handwritten" : std::move(a_handwrittenFace);
+        _export.booksFace = _booksFace;
+        _export.handwrittenFace = _handwrittenFace;
 
         const auto* book = RE::BookMenu::GetTargetForm();
         _bookID = book ? book->GetFormID() : 0;
@@ -90,7 +96,8 @@ namespace engine
 
         if (!a_booksVanilla || !a_handwrittenVanilla || Debug()) {
             logger::info("Book fonts: book font {}, handwriting {} -> bold/italic copies: books={} handwriting={}",
-                a_booksVanilla ? "vanilla" : "replaced by a font mod", a_handwrittenVanilla ? "vanilla" : "replaced by a font mod",
+                a_booksVanilla ? "has copies (" + core::ToUtf8(_booksFace) + ")" : std::string("without copies (a font mod: no patch for it)"),
+                a_handwrittenVanilla ? "has copies (" + core::ToUtf8(_handwrittenFace) + ")" : std::string("without copies (a font mod: no patch for it)"),
                 _export.booksCopies, _export.handwrittenCopies);
         }
 
@@ -107,8 +114,8 @@ namespace engine
         if (!_open || !_model.IsPaginated()) {
             return {};
         }
-        if (auto note = BookNotes::SlotText(a_slot)) {
-            return std::move(*note);  // a spare slot showing a note laid on the book
+        if (auto shown = Addons::SlotText(a_slot)) {
+            return std::move(*shown);  // a spare slot showing what an add-on laid on the book (a note)
         }
         const auto page = _model.PageForSlot(a_slot);
         auto       html = page ? core::ExportHtml(_model.Doc(), _model.PageStart(*page), _model.PageEnd(*page), _export) : std::u16string{};
@@ -123,7 +130,7 @@ namespace engine
         }
         const bool ok = _model.TurnPage(a_delta);
         if (ok) {
-            BookNotes::OnPageTurn();  // the note on the book goes: the turn needs its slot
+            Addons::OnPageTurn();  // what lies on the book goes: the turn needs its slot
         }
         if (Debug()) {
             logger::info("TurnPage({}) -> {} left={} set={}", a_delta, ok, _model.LeftPage(), _model.SetIndex());
@@ -145,7 +152,7 @@ namespace engine
         std::scoped_lock lock(_lock);
         if (_noteWriting) {
             _noteHistory.Clear();  // the note was split: undo stays on this side of it
-            SKSE::GetTaskInterface()->AddUITask([] { BookNotes::OnOverflow(); });
+            SKSE::GetTaskInterface()->AddUITask([] { Addons::OnOverflow(); });
             return;
         }
         if (_editing && !_reflowQueued) {
@@ -185,9 +192,9 @@ namespace engine
             CaptureFor(250ms);
             return;
         }
-        if (!a_at && BookNotes::IsOpen()) {
-            // a note lies on the book: writing goes on the note (whatever the book's own access)
-            if (BookNotes::StartWriting()) {
+        if (!a_at && Addons::WantsWriting()) {
+            // a note lies on the book: writing goes on it (whatever the book's own access)
+            if (InkAndQuill::AllowWriting() && Addons::StartWriting()) {
                 _writing = true;
                 _noteWriting = true;
                 _noteHistory.Clear();
@@ -204,6 +211,13 @@ namespace engine
         }
         if (_access == core::Access::kReadOnly) {
             logger::info("Writing: this book is read-only");
+            if (!a_at) {
+                FailSound::Play();  // the key, not a click on the text
+            }
+            CaptureFor(250ms);
+            return;
+        }
+        if (!InkAndQuill::AllowWriting()) {
             CaptureFor(250ms);
             return;
         }
@@ -241,7 +255,7 @@ namespace engine
             return;
         }
         if (std::exchange(_noteWriting, false)) {
-            BookNotes::StopWriting();
+            Addons::StopWriting();
             _writing = false;
             if (auto* movie = Flash::BookMovie()) {
                 Flash::SetFocus(movie, false);
@@ -274,7 +288,7 @@ namespace engine
         }
         StopWriting();
         FillSession::OnMenuClose();
-        NoteOverlay::Hide(true);  // swings away while the book closes (dropped when the menu goes: BookMenuHook)
+        Addons::OnClosingSwing();  // what lies on the book swings away while it closes (dropped when the menu goes)
         SetTextInput(_textInput, false);
         _open = false;
         _goal.reset();
@@ -797,9 +811,8 @@ namespace engine
         if (!_open || _navigating) {
             return;
         }
-        if (BookNotes::IsOpen()) {
-            BookNotes::Close();  // a click without Shift sends the note away
-            return;
+        if (Addons::TakesClick()) {
+            return;  // a click without Shift sends the note away
         }
         if (Debug()) {
             logger::info("mouse: {} page uv ({:.3f}, {:.3f}) field ({:.3f}, {:.3f}) inText={} double={}", a_hit.side == 0 ? "left" : "right", a_hit.u,
@@ -919,12 +932,14 @@ namespace engine
                 if (Debug()) {
                     logger::info("{} writing: deleting is not allowed", EditRules::Get().Name());
                 }
+                FailSound::Play();
                 return;
             }
             if (deleting && InLockedText(a_key == RE::GFxKey::kBackspace)) {
                 if (Debug()) {
                     logger::info("Add-only book: the original text cannot be deleted");
                 }
+                FailSound::Play();
                 return;
             }
             if (deleting) {
@@ -1025,7 +1040,11 @@ namespace engine
             return;
         }
         Copy();
-        if (_clipboard.Empty() || !EditRules::Get().CanDelete() || InLockedText(false)) {
+        if (_clipboard.Empty()) {
+            return;
+        }
+        if (!EditRules::Get().CanDelete() || InLockedText(false)) {
+            FailSound::Play();
             return;  // hardcore / original text: cutting is copying
         }
         Checkpoint();
@@ -1119,7 +1138,7 @@ namespace engine
             }
             if (auto entry = _noteHistory.Undo({ std::move(current->doc), current->caret })) {
                 _lastAction = Action::kNone;
-                BookNotes::RestoreDraft(entry->doc, entry->caret);
+                Addons::RestoreDraft(entry->doc, entry->caret);
             }
             return;
         }
@@ -1130,6 +1149,7 @@ namespace engine
             if (Debug()) {
                 logger::info("{} writing: no undo (load an earlier save)", EditRules::Get().Name());
             }
+            FailSound::Play();
             return;
         }
         auto current = Snapshot();
@@ -1154,7 +1174,7 @@ namespace engine
             }
             if (auto entry = _noteHistory.Redo({ std::move(current->doc), current->caret })) {
                 _lastAction = Action::kNone;
-                BookNotes::RestoreDraft(entry->doc, entry->caret);
+                Addons::RestoreDraft(entry->doc, entry->caret);
             }
             return;
         }
@@ -1165,6 +1185,7 @@ namespace engine
             if (Debug()) {
                 logger::info("{} writing: no undo (load an earlier save)", EditRules::Get().Name());
             }
+            FailSound::Play();
             return;
         }
         auto current = Snapshot();

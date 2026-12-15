@@ -6,6 +6,7 @@
 #include "engine/BookSession.h"
 #include "engine/CreatedBooks.h"
 #include "engine/Events.h"
+#include "engine/FailSound.h"
 #include "engine/Storage.h"
 
 namespace engine::Books
@@ -304,6 +305,9 @@ namespace engine::Books
         const auto book = session.OpenBook();
         const auto list = book ? ListBookmarks(book) : std::vector<BookmarkInfo>{};
         if (list.empty()) {
+            if (book) {
+                FailSound::Play();  // no bookmark to go to
+            }
             return;
         }
 

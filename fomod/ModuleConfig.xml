@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">
+	<moduleName>Dynamic Book Framework</moduleName>
+	<requiredInstallFiles>
+		<folder source="Core" destination="" />
+	</requiredInstallFiles>
+	<installSteps order="Explicit">
+		<installStep name="Requirements">
+			<optionalFileGroups order="Explicit">
+				<group name="Before you install" type="SelectAll">
+					<plugins order="Explicit">
+						<plugin name="Requirements">
+							<description>Required:
+- SKSE64
+- Address Library for SKSE Plugins
+
+Optional:
+- SKSE Menu Framework: in-game settings page
+- Open Animation Replacer and Offset Movement Animation (then run Nemesis or Pandora): reading and writing animations</description>
+							<typeDescriptor>
+								<type name="Required" />
+							</typeDescriptor>
+						</plugin>
+					</plugins>
+				</group>
+			</optionalFileGroups>
+		</installStep>
+		<installStep name="Coming from version 1.x">
+			<optionalFileGroups order="Explicit">
+				<group name="Books written with version 1.x" type="SelectAll">
+					<plugins order="Explicit">
+						<plugin name="Read this">
+							<description>Version 2 does not read the books you wrote with version 1.x, and it does not use 1.x's save data.
+
+To keep one: open its text file from 1.x (Data/SKSE/Plugins/DynamicBookFramework/books), copy the text, then in game craft a Blank Journal at a tanning rack (or use the settings page: My books) and paste it in (Ctrl+V while writing).
+
+Remove version 1.x before installing this one.</description>
+							<typeDescriptor>
+								<type name="Required" />
+							</typeDescriptor>
+						</plugin>
+					</plugins>
+				</group>
+			</optionalFileGroups>
+		</installStep>
+		<installStep name="Font patch">
+			<optionalFileGroups order="Explicit">
+				<group name="Your book font (bold and italic)" type="SelectExactlyOne">
+					<plugins order="Explicit">
+						<plugin name="None">
+							<description>Vanilla book fonts, or a font mod not listed here.</description>
+							<typeDescriptor>
+								<dependencyType>
+									<defaultType name="Recommended" />
+									<patterns>
+										<pattern>
+											<dependencies operator="Or">
+										<fileDependency file="interface\font_trattatello.swf" state="Active" />
+										<fileDependency file="UntarnishedUI_Subtitle.esp" state="Active" />
+										<fileDependency file="interface\upperhandwritten.swf" state="Active" />
+										<fileDependency file="interface\fonts_drukaatieburti.swf" state="Active" />
+											</dependencies>
+											<type name="Optional" />
+										</pattern>
+									</patterns>
+								</dependencyType>
+							</typeDescriptor>
+						</plugin>
+						<plugin name="Trattatello: Oathvein, Edge, Norden, Vel'dun, Untarnished UI">
+							<description>Pick this if you use one of these UI overhauls.</description>
+							<files>
+								<folder source="Patches\Trattatello" destination="" priority="1" />
+							</files>
+							<typeDescriptor>
+								<dependencyType>
+									<defaultType name="Optional" />
+									<patterns>
+										<pattern>
+											<dependencies operator="Or">
+										<fileDependency file="interface\font_trattatello.swf" state="Active" />
+										<fileDependency file="UntarnishedUI_Subtitle.esp" state="Active" />
+											</dependencies>
+											<type name="Recommended" />
+										</pattern>
+									</patterns>
+								</dependencyType>
+							</typeDescriptor>
+						</plugin>
+						<plugin name="Quill - Realistic Font Replacer">
+							<description>Pick this if you use Quill (any of its font choices).</description>
+							<files>
+								<folder source="Patches\Quill" destination="" priority="1" />
+							</files>
+							<typeDescriptor>
+								<dependencyType>
+									<defaultType name="Optional" />
+									<patterns>
+										<pattern>
+											<dependencies>
+										<fileDependency file="interface\upperhandwritten.swf" state="Active" />
+											</dependencies>
+											<type name="Recommended" />
+										</pattern>
+									</patterns>
+								</dependencyType>
+							</typeDescriptor>
+						</plugin>
+						<plugin name="Sovngarde - Mist's Font Replacer">
+							<description>Pick this if you use Sovngarde, or the Sovngarde option of Scribes of Skyrim.</description>
+							<files>
+								<folder source="Patches\Sovngarde" destination="" priority="1" />
+							</files>
+							<typeDescriptor>
+								<dependencyType>
+									<defaultType name="Optional" />
+									<patterns>
+										<pattern>
+											<dependencies>
+										<fileDependency file="interface\fonts_drukaatieburti.swf" state="Active" />
+											</dependencies>
+											<type name="Recommended" />
+										</pattern>
+									</patterns>
+								</dependencyType>
+							</typeDescriptor>
+						</plugin>
+					</plugins>
+				</group>
+			</optionalFileGroups>
+		</installStep>
+	</installSteps>
+</config>

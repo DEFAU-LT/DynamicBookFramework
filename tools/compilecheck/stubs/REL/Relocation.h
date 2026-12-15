@@ -20,6 +20,7 @@ namespace REL
     {
         static Module& get();
         static bool    IsAE();
+        static bool    IsVR();
         Version        version() const;
     };
     template <class T>
@@ -30,6 +31,7 @@ namespace REL
     public:
         Relocation() = default;
         explicit Relocation(ID) {}
+        explicit Relocation(std::uintptr_t) {}
         Relocation& operator=(std::uintptr_t) { return *this; }
         R           operator()(Args... a_args) const;
     };
@@ -38,7 +40,9 @@ namespace REL
     {
     public:
         explicit Relocation(VariantID) {}
+        explicit Relocation(ID) {}
         Relocation(ID, std::ptrdiff_t) {}
+        std::uintptr_t address() const { return 0; }
         template <class F>
         std::uintptr_t write_vfunc(std::size_t, F) { return 0; }
         template <std::size_t N, class F>

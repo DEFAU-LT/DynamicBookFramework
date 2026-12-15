@@ -601,6 +601,7 @@ namespace RE
     };
 
     enum class ITEM_REMOVE_REASON { kRemove = 0 };
+    void PlaySound(const char* a_editorID);
     namespace SendHUDMessage
     {
         void ShowHUDMessage(const char* a_notification, const char* a_soundToPlay = nullptr, bool a_cancelIfAlreadyQueued = true);
@@ -866,6 +867,28 @@ namespace RE
     public:
         virtual ~BSTEventSink() = default;
         virtual BSEventNotifyControl ProcessEvent(const T* a_event, BSTEventSource<T>* a_source) = 0;
+    };
+
+    class BGSConstructibleObject : public TESForm
+    {
+    public:
+        TESForm* createdItem;
+    };
+
+    struct TESContainerChangedEvent
+    {
+        FormID       oldContainer;
+        FormID       newContainer;
+        FormID       baseObj;
+        std::int32_t itemCount;
+    };
+
+    class ScriptEventSourceHolder
+    {
+    public:
+        static ScriptEventSourceHolder* GetSingleton();
+        template <class T>
+        void AddEventSink(BSTEventSink<T>* a_sink);
     };
 
     class BSWin32KeyboardDevice

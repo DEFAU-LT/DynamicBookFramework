@@ -37,7 +37,9 @@ namespace engine
         // --- called from book.swf (Scaleform natives; must not Invoke AS) ---------------
         // a_*Vanilla: book.swf found the vanilla font active (no font mod). Returns which bold/italic
         // font copies to use (bit 1 books, bit 2 handwritten).
-        int            OnBookOpen(std::u16string_view a_html, bool a_isNote, bool a_booksVanilla, bool a_handwrittenVanilla);
+        // a_booksFace / a_handwrittenFace: the copies book.swf found matching (empty: DBF_Books / DBF_Handwritten)
+        int            OnBookOpen(std::u16string_view a_html, bool a_isNote, bool a_booksVanilla, bool a_handwrittenVanilla,
+                       std::u16string a_booksFace = {}, std::u16string a_handwrittenFace = {});
         std::u16string GetSlotText(std::size_t a_slot);
         bool           TurnPage(int a_delta);
         void           PrepForClose();
@@ -181,6 +183,8 @@ namespace engine
 
         core::BookModel            _model;
         core::ExportOptions        _export;  // bold/italic font copies (font mods)
+        std::u16string             _booksFace;  // the copies in use (_export points at these)
+        std::u16string             _handwrittenFace;
         core::RichText             _original;  // the text the book came with
         std::u16string             _savedText;  // the text as last stored (bookmarks follow changes from it)
         bool                       _temporary{ false };  // the model shows a page that is not the book's text

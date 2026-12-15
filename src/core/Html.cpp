@@ -168,10 +168,10 @@ namespace core
 
         std::u16string CanonicalFace(std::u16string_view a_face)
         {
-            if (a_face == u"$SkyrimBooks" || a_face == u"SkyrimBooks_Gaelic" || a_face == kBooksCopy) {
+            if (a_face == u"$SkyrimBooks" || a_face == u"SkyrimBooks_Gaelic" || a_face.starts_with(kBooksCopy)) {  // DBF_Books, DBF_Books2...
                 return {};
             }
-            if (a_face == u"$HandwrittenBold" || a_face == u"SkyrimBooks_Handwritten_Bold" || a_face == kHandwrittenCopy) {
+            if (a_face == u"$HandwrittenBold" || a_face == u"SkyrimBooks_Handwritten_Bold" || a_face.starts_with(kHandwrittenCopy)) {
                 return u"$HandwrittenFont";
             }
             return std::u16string(a_face);
@@ -181,8 +181,8 @@ namespace core
         std::u16string_view ExportFace(const CharStyle& a_style, const ExportOptions& a_options)
         {
             if (a_style.bold || a_style.italic) {
-                if (a_style.face.empty() && a_options.booksCopies) return kBooksCopy;
-                if (a_style.face == u"$HandwrittenFont" && a_options.handwrittenCopies) return kHandwrittenCopy;
+                if (a_style.face.empty() && a_options.booksCopies) return a_options.booksFace;
+                if (a_style.face == u"$HandwrittenFont" && a_options.handwrittenCopies) return a_options.handwrittenFace;
             }
             return a_style.face;
         }

@@ -84,6 +84,29 @@ once). So an older Transcription Framework or SpellScribe keeps working with Sid
 switch to the Side Notes API (optional: tomes and puzzles work without Side Notes, only the codex and
 the Mage's notes browsing need it).
 
+## Progress
+
+- Phase 1, step 1 (2026-12-15): `engine/Addons` (IBookAddon, the registry) and `engine/NotesAddon` (the
+  notes as the one add-on, registered at load). The session (slot text, page turns, writing, overflow,
+  undo/redo, a plain click), BookMouse (Shift+click, a click sending a note away), EditInput (keys to a
+  note), BookMenuHook (closing, the menu gone, every frame, the page under a note, a note's pose) reach
+  the notes only through the registry. Still direct, by design until phase 2: Api.cpp (codex and page
+  note calls: to be forwarded to Side Notes) and Storage (the pins: to Side Notes' own co-save).
+
+- Phase 1, step 2 (2026-12-15): API v8 in DynamicBookFrameworkAPI.h: IBookAddon (public, plain types:
+  SlotHtml as UTF-16 the add-on keeps, RestoreDraft as HTML, TakesKey / OnNoteRead as void*), and
+  RegisterAddon (wrapped as an engine add-on: api/Api.cpp PublicAddon), IsNoteOpen, SlotForSide, GetEditKey,
+  RefreshSlots, Show/HideSlotPicture, Begin/EndSlotEdit, SetEditFocus, FitOnPage, PageHtml; with GetText
+  / SetText / CreateBook / IsCreatedBook / GetOpenBook / StopWriting already there, everything the notes
+  use. Next: the Side Notes repo, the notes moved to it on these calls.
+
+- Phase 2 (2026-12-15): the notes (BookNotes, NoteOverlay) moved to Repos/SideNotes; their framework
+  calls go through the API (SideNotes/src/engine/Host). The framework forwards SetBookCodex* to add-ons
+  (IBookAddon::SetCodex), retires ShowPageNote (no-op, logged once), keeps an older save's pins (NOTS)
+  until Side Notes takes them (TakeLegacyNotePins), and has no note settings any more (its ini keeps
+  [PageNote] / [BookNotes] for Side Notes' first start). Its engine/BookNotes, NoteOverlay and
+  NotesAddon files are one-line stubs, to delete.
+
 ## 4. Order of work
 
 1. DBF v8 interface; BookSession's note-specific editing generalised to add-on edits; BookNotes and

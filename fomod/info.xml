@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<fomod>
+	<Name>Dynamic Book Framework</Name>
+	<Author>DEFAU7LT</Author>
+	<Version>0.1.0</Version>
+	<Description>Write in any book, note or journal. Requires SKSE64 and Address Library.</Description>
+	<Groups>
+		<element>Utilities</element>
+		<element>Immersion</element>
+	</Groups>
+</fomod>
