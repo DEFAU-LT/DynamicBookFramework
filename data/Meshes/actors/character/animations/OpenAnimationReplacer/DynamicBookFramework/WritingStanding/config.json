@@ -1,0 +1,40 @@
+{
+    "name": "Writing, standing",
+    "description": "Replaced by Reading / Writing (Offset Movement Animation): delete this folder. The player writes in the book (writing mode).",
+    "priority": 9102,
+    "interruptible": true,
+    "conditions": [
+        {
+            "condition": "IsActorBase",
+            "requiredVersion": "1.0.0.0",
+            "Actor base": {
+                "pluginName": "Skyrim.esm",
+                "formID": "7"
+            }
+        },
+        {
+            "condition": "CompareValues",
+            "requiredVersion": "1.0.0.0",
+            "Value A": {
+                "form": {
+                    "pluginName": "DynamicBookFramework.esp",
+                    "formID": "800"
+                }
+            },
+            "Comparison": "==",
+            "Value B": {
+                "value": 2.0
+            }
+        },
+        {
+            "condition": "SitSleepState",
+            "requiredVersion": "2.1.0.0",
+            "negated": true,
+            "Comparison": "==",
+            "Sit/Sleep state": {
+                "value": 3.0
+            }
+        }
+    ],
+    "disabled": true
+}

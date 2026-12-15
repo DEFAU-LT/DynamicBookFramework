@@ -2,7 +2,10 @@
 
 #include "Settings.h"
 #include "core/Shortcut.h"
+#include "engine/BookMouse.h"
 #include "engine/BookSession.h"
+#include "engine/BookNotes.h"
+#include "engine/FillSession.h"
 #include "engine/KeyboardLayout.h"
 
 namespace engine
@@ -90,6 +93,64 @@ namespace engine
             return true;
         }
 
+        // --- fill-in puzzles: keys go to the blanks (Esc is left to the menu: it closes the book) ---
+        enum class FillOp
+        {
+            kNone,
+            kBackspace,
+            kDelete,
+            kPrev,
+            kNext,
+            kHome,
+            kEnd,
+            kEnter
+        };
+
+        FillOp FillOpFor(std::uint32_t a_scanCode)
+        {
+            switch (a_scanCode) {
+            case 0x0E: return FillOp::kBackspace;
+            case 0xD3: return FillOp::kDelete;
+            case 0xCB:
+            case 0xC8: return FillOp::kPrev;  // left / up
+            case 0xCD:
+            case 0xD0: return FillOp::kNext;  // right / down
+            case 0xC7: return FillOp::kHome;
+            case 0xCF: return FillOp::kEnd;
+            case kEnter:
+            case kNumpadEnter: return FillOp::kEnter;
+            default: return FillOp::kNone;
+            }
+        }
+
+        void QueueFillOp(FillOp a_op)
+        {
+            SKSE::GetTaskInterface()->AddUITask([a_op] {
+                switch (a_op) {
+                case FillOp::kBackspace: FillSession::Backspace(); break;
+                case FillOp::kDelete: FillSession::Delete(); break;
+                case FillOp::kPrev: FillSession::Move(-1); break;
+                case FillOp::kNext: FillSession::Move(+1); break;
+                case FillOp::kHome: FillSession::Home(); break;
+                case FillOp::kEnd: FillSession::End(); break;
+                case FillOp::kEnter: FillSession::Enter(); break;
+                default: break;
+                }
+            });
+        }
+
+        // On a puzzle page keys go to its blanks, but to a note laid on the book while it is written on;
+        // Enter with a note up (not a codex: read while solving) starts that.
+        bool NoteTakesKey(RE::InputEvent* a_event)
+        {
+            if (BookNotes::IsWriting()) {
+                return true;
+            }
+            const auto* button = a_event->AsButtonEvent();
+            return button && a_event->GetDevice() == RE::INPUT_DEVICE::kKeyboard && button->IsDown() &&
+                   button->GetIDCode() == Settings::Get().editKey && BookNotes::IsNoteUpForInput();
+        }
+
         void QueueChar(std::uint32_t a_char)
         {
             SKSE::GetTaskInterface()->AddUITask([a_char] { BookSession::Get().TypeChar(a_char); });
@@ -121,6 +182,46 @@ namespace engine
 
         const bool debug = Settings::Get().debug;
         for (auto* event = *a_event; event; event = event->next) {
+            if (BookMouse::Handle(event)) {
+                continue;
+            }
+            if (FillSession::IsActive() && !NoteTakesKey(event)) {
+                if (const auto* ch = event->AsCharEvent()) {
+                    if (!CtrlDown()) {
+                        const std::uint32_t c = ch->keyCode;
+                        SKSE::GetTaskInterface()->AddUITask([c] { FillSession::Type(c); });
+                    }
+                    continue;
+                }
+                const auto* button = event->AsButtonEvent();
+                if (!button || event->GetDevice() != RE::INPUT_DEVICE::kKeyboard) {
+                    continue;
+                }
+                const auto code = button->GetIDCode();
+                if (code == kEscape && button->IsDown()) {
+                    // typing mode may keep Esc from reaching the menu as Cancel: close the book ourselves
+                    SKSE::GetTaskInterface()->AddUITask([] {
+                        if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
+                            queue->AddMessage(RE::BookMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, nullptr);
+                        }
+                    });
+                    continue;
+                }
+                const auto op = FillOpFor(code);
+                if (op == FillOp::kNone) {
+                    continue;
+                }
+                if (button->IsDown()) {
+                    QueueFillOp(op);
+                    _repeat = op == FillOp::kEnter ? Repeat{} : Repeat{ code, kRepeatDelay };
+                } else if (button->IsHeld() && _repeat.scanCode == code && button->HeldDuration() >= _repeat.next) {
+                    QueueFillOp(op);
+                    _repeat.next += kRepeatRate * 4;  // moving between blanks: slower than characters
+                } else if (button->IsUp() && _repeat.scanCode == code) {
+                    _repeat = {};
+                }
+                continue;
+            }
             if (const auto* ch = event->AsCharEvent()) {
                 const std::uint32_t c = ch->keyCode;
                 if (CtrlDown()) {

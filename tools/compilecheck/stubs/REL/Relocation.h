@@ -8,6 +8,10 @@ namespace REL
     {
         constexpr VariantID(std::uint64_t, std::uint64_t, std::uint64_t) {}
     };
+    struct ID
+    {
+        explicit constexpr ID(std::uint64_t) {}
+    };
     struct Version
     {
         std::string string() const { return {}; }
@@ -15,6 +19,7 @@ namespace REL
     struct Module
     {
         static Module& get();
+        static bool    IsAE();
         Version        version() const;
     };
     template <class T>
@@ -24,6 +29,7 @@ namespace REL
     {
     public:
         Relocation() = default;
+        explicit Relocation(ID) {}
         Relocation& operator=(std::uintptr_t) { return *this; }
         R           operator()(Args... a_args) const;
     };
@@ -32,8 +38,11 @@ namespace REL
     {
     public:
         explicit Relocation(VariantID) {}
+        Relocation(ID, std::ptrdiff_t) {}
         template <class F>
         std::uintptr_t write_vfunc(std::size_t, F) { return 0; }
+        template <std::size_t N, class F>
+        std::uintptr_t write_call(F) { return 0; }
     };
 }
 template <>

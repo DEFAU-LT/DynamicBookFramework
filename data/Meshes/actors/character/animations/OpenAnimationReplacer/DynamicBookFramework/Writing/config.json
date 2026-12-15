@@ -1,0 +1,30 @@
+{
+    "name": "Writing",
+    "description": "Replaces Offset Movement Animation's clip in writing mode.",
+    "priority": 9101,
+    "interruptible": true,
+    "conditions": [
+        {
+            "condition": "IsActorBase",
+            "requiredVersion": "1.0.0.0",
+            "Actor base": {
+                "pluginName": "Skyrim.esm",
+                "formID": "7"
+            }
+        },
+        {
+            "condition": "CompareValues",
+            "requiredVersion": "1.0.0.0",
+            "Value A": {
+                "form": {
+                    "pluginName": "DynamicBookFramework.esp",
+                    "formID": "800"
+                }
+            },
+            "Comparison": "==",
+            "Value B": {
+                "value": 2.0
+            }
+        }
+    ]
+}

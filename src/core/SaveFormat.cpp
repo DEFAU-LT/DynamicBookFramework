@@ -261,4 +261,40 @@ namespace core
         }
         return books;
     }
+
+    std::vector<std::uint8_t> EncodeCreatedBooks(std::span<const CreatedBook> a_books)
+    {
+        Writer w;
+        w.U32(static_cast<std::uint32_t>(a_books.size()));
+        for (const auto& book : a_books) {
+            w.U32(book.formID);
+            w.U32(book.templateID);
+            w.Str(book.title);
+        }
+        return w.Take();
+    }
+
+    std::optional<std::vector<CreatedBook>> DecodeCreatedBooks(std::span<const std::uint8_t> a_bytes, std::uint32_t a_version)
+    {
+        if (a_version != kCreatedBooksVersion) {
+            return std::nullopt;
+        }
+        Reader                   r(a_bytes);
+        std::uint32_t            count = 0;
+        std::vector<CreatedBook> books;
+        if (!r.Count(count, 12)) {
+            return std::nullopt;
+        }
+        for (std::uint32_t i = 0; i < count; ++i) {
+            CreatedBook book;
+            if (!r.U32(book.formID) || !r.U32(book.templateID) || !r.Str(book.title)) {
+                return std::nullopt;
+            }
+            books.push_back(std::move(book));
+        }
+        if (!r.AtEnd()) {
+            return std::nullopt;
+        }
+        return books;
+    }
 }

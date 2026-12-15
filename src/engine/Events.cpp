@@ -23,6 +23,8 @@ namespace engine::Events
             case DBF_API::Event::kWritingStopped: return "DBF_WritingStopped";
             case DBF_API::Event::kBookChanged: return "DBF_BookChanged";
             case DBF_API::Event::kBookmarksChanged: return "DBF_BookmarksChanged";
+            case DBF_API::Event::kFillEnter: return "DBF_FillEnter";
+            case DBF_API::Event::kFillDone: return "DBF_FillDone";
             default: return nullptr;
             }
         }

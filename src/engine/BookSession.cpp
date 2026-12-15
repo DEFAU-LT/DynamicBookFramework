@@ -4,9 +4,14 @@
 #include "core/Html.h"
 #include "core/Utf.h"
 #include "engine/Clipboard.h"
+#include "engine/BookNotes.h"
+#include "engine/BookScene.h"
 #include "engine/Books.h"
+#include "engine/CreatedBooks.h"
 #include "engine/EditRules.h"
 #include "engine/Events.h"
+#include "engine/FillSession.h"
+#include "engine/NoteOverlay.h"
 #include "engine/Flash.h"
 #include "engine/Storage.h"
 
@@ -52,7 +57,8 @@ namespace engine
 
         auto           stored = _bookID != 0 ? Storage::Find(_bookID) : std::nullopt;
         const bool     edited = stored.has_value();
-        _original = core::ImportHtml(a_html);
+        // a created book has no text of its own (what the menu was given is not its text)
+        _original = _bookID != 0 && CreatedBooks::IsCreated(_bookID) ? core::RichText{} : core::ImportHtml(a_html);
         core::RichText doc = edited ? std::move(*stored) : _original;
 
         // who may change it: a mod's per-book setting, else iLoreBooks for books that came with text
@@ -72,6 +78,7 @@ namespace engine
         _history.Clear();
         _lastAction = Action::kNone;
         _changed = false;
+        _temporary = false;
         _goal.reset();
         _navigating = false;
         _open = true;
@@ -100,8 +107,12 @@ namespace engine
         if (!_open || !_model.IsPaginated()) {
             return {};
         }
+        if (auto note = BookNotes::SlotText(a_slot)) {
+            return std::move(*note);  // a spare slot showing a note laid on the book
+        }
         const auto page = _model.PageForSlot(a_slot);
-        return page ? core::ExportHtml(_model.Doc(), _model.PageStart(*page), _model.PageEnd(*page), _export) : std::u16string{};
+        auto       html = page ? core::ExportHtml(_model.Doc(), _model.PageStart(*page), _model.PageEnd(*page), _export) : std::u16string{};
+        return html;
     }
 
     bool BookSession::TurnPage(int a_delta)
@@ -111,6 +122,9 @@ namespace engine
             return false;
         }
         const bool ok = _model.TurnPage(a_delta);
+        if (ok) {
+            BookNotes::OnPageTurn();  // the note on the book goes: the turn needs its slot
+        }
         if (Debug()) {
             logger::info("TurnPage({}) -> {} left={} set={}", a_delta, ok, _model.LeftPage(), _model.SetIndex());
         }
@@ -129,6 +143,11 @@ namespace engine
     void BookSession::OnPageOverflow()
     {
         std::scoped_lock lock(_lock);
+        if (_noteWriting) {
+            _noteHistory.Clear();  // the note was split: undo stays on this side of it
+            SKSE::GetTaskInterface()->AddUITask([] { BookNotes::OnOverflow(); });
+            return;
+        }
         if (_editing && !_reflowQueued) {
             _reflowQueued = true;
             SKSE::GetTaskInterface()->AddUITask([] { Get().Reflow(); });
@@ -137,6 +156,9 @@ namespace engine
 
     void BookSession::OnEditBoundary(int a_direction)
     {
+        if (_noteWriting) {
+            return;  // a note is one page: the caret stays on it
+        }
         SKSE::GetTaskInterface()->AddUITask([a_direction] { Get().CrossBoundary(a_direction); });
     }
 
@@ -156,11 +178,28 @@ namespace engine
         logger::info("Paginated: {} pages in {} ms", _model.PageCount(), ms);
     }
 
-    void BookSession::StartWriting()
+    void BookSession::StartWriting(std::optional<std::size_t> a_at)
     {
         std::scoped_lock lock(_lock);
         if (!_open || _writing || !Flash::BookMovie() || !_model.IsPaginated()) {
             CaptureFor(250ms);
+            return;
+        }
+        if (!a_at && BookNotes::IsOpen()) {
+            // a note lies on the book: writing goes on the note (whatever the book's own access)
+            if (BookNotes::StartWriting()) {
+                _writing = true;
+                _noteWriting = true;
+                _noteHistory.Clear();
+                _lastAction = Action::kNone;
+                SetTextInput(_textInput, true);
+            } else {
+                CaptureFor(250ms);
+            }
+            return;
+        }
+        if (FillSession::IsActive() || _temporary) {
+            CaptureFor(250ms);  // a puzzle page: keys go to its blanks
             return;
         }
         if (_access == core::Access::kReadOnly) {
@@ -174,6 +213,9 @@ namespace engine
             const std::size_t last = _model.PageCount() > 0 ? _model.PageCount() - 1 : 0;
             logger::info("Writing started ({}) at the end of the book, page {}", EditRules::Get().Name(), last);
             EditAt(_model.Text().size(), last);
+        } else if (a_at) {
+            logger::info("Writing started at {} (mouse)", *a_at);
+            EditAt(*a_at, std::nullopt);
         } else {
             const std::size_t page = _model.LeftPage();
             const std::size_t at = std::max(_model.PageEnd(page), _locked);  // add only: after the original text
@@ -196,6 +238,16 @@ namespace engine
     {
         std::scoped_lock lock(_lock);
         if (!_writing) {
+            return;
+        }
+        if (std::exchange(_noteWriting, false)) {
+            BookNotes::StopWriting();
+            _writing = false;
+            if (auto* movie = Flash::BookMovie()) {
+                Flash::SetFocus(movie, false);
+            }
+            SetTextInput(_textInput, false);
+            CaptureFor(300ms);
             return;
         }
         Commit();
@@ -221,6 +273,8 @@ namespace engine
             return;
         }
         StopWriting();
+        FillSession::OnMenuClose();
+        NoteOverlay::Hide(true);  // swings away while the book closes (dropped when the menu goes: BookMenuHook)
         SetTextInput(_textInput, false);
         _open = false;
         _goal.reset();
@@ -455,6 +509,69 @@ namespace engine
         _savedText = _model.Text();
     }
 
+    bool BookSession::ShowDocument(RE::FormID a_book, core::RichText a_doc)
+    {
+        std::scoped_lock lock(_lock);
+        auto*            movie = Flash::BookMovie();
+        if (!_open || a_book == 0 || _bookID != a_book || !movie) {
+            return false;
+        }
+        StopWriting();
+        _model.SetDocument(std::move(a_doc), Flash::MakeMeasurer(movie, _export));  // not stored
+        _temporary = true;
+        Flash::RefreshSlots(movie);
+        return true;
+    }
+
+    bool BookSession::FitsOnePage(const core::RichText& a_doc)
+    {
+        std::scoped_lock lock(_lock);
+        auto*            movie = Flash::BookMovie();
+        if (!_open || !movie) {
+            return false;
+        }
+        return Flash::MakeMeasurer(movie, _export)(a_doc, 0, a_doc.Size()) >= a_doc.Size();
+    }
+
+    std::optional<std::size_t> BookSession::SlotForSide(int a_side)
+    {
+        std::scoped_lock lock(_lock);
+        if (!_open || !_model.IsPaginated() || a_side < 0 || a_side > 1) {
+            return std::nullopt;
+        }
+        return _model.SlotForPage(_model.LeftPage() + static_cast<std::size_t>(a_side));
+    }
+
+    bool BookSession::ShowOwnDocument(RE::FormID a_book)
+    {
+        std::scoped_lock lock(_lock);
+        auto*            movie = Flash::BookMovie();
+        if (!_open || a_book == 0 || _bookID != a_book || !movie) {
+            return false;
+        }
+        _model.SetDocument(Storage::Find(_bookID).value_or(_original), Flash::MakeMeasurer(movie, _export));
+        _temporary = false;
+        Flash::RefreshSlots(movie);
+        return true;
+    }
+
+    bool BookSession::KeepDocument(RE::FormID a_book, core::RichText a_doc)
+    {
+        {
+            std::scoped_lock lock(_lock);
+            auto* movie = Flash::BookMovie();
+            if (_open && _bookID == a_book && _temporary && movie) {
+                // show the book's own text first, so bookmarks follow from it to the kept page
+                _model.SetDocument(Storage::Find(_bookID).value_or(_original), Flash::MakeMeasurer(movie, _export));
+                _temporary = false;
+            }
+        }
+        if (!ReplaceDocument(a_book, [&](core::RichText& a_current) { a_current = std::move(a_doc); })) {
+            Storage::Set(a_book, std::move(a_doc));  // closed: just store it
+        }
+        return true;
+    }
+
     std::optional<std::size_t> BookSession::CaretPosition()
     {
         std::scoped_lock lock(_lock);
@@ -517,6 +634,18 @@ namespace engine
 
     // ------------------------------------------------------------------ API
 
+    core::ExportOptions BookSession::PageExportOptions() const
+    {
+        std::scoped_lock lock(_lock);
+        return _export;
+    }
+
+    bool BookSession::IsNoteOpen() const
+    {
+        std::scoped_lock lock(_lock);
+        return _open && _model.IsNote();
+    }
+
     RE::FormID BookSession::OpenBook() const
     {
         std::scoped_lock lock(_lock);
@@ -547,6 +676,12 @@ namespace engine
         }
         StopWriting();  // commits what was typed, so a_change sees it
         core::RichText doc = _model.Doc();
+        if (_temporary) {
+            // a puzzle page is on screen: the change applies to the book's own text, the puzzle ends
+            doc = Storage::Find(_bookID).value_or(_original);
+            _temporary = false;
+            FillSession::OnDocumentReplaced();
+        }
         a_change(doc);
         _model.SetDocument(std::move(doc), Flash::MakeMeasurer(movie, _export));
         _locked = _access == core::Access::kAppend ? core::LockedLength(_original, _model.Doc()) : 0;
@@ -615,11 +750,132 @@ namespace engine
             *_goal > _model.LeftPage() ? events->nextPage : events->prevPage);
     }
 
+    // ------------------------------------------------------------------ mouse
+
+    // The text position a click on a page points at (nullopt: no page there). a_chars: the same
+    // position in Flash characters from the page start.
+    std::optional<std::size_t> BookSession::ClickPosition(const BookScene::PageHit& a_hit, std::size_t& a_page, std::size_t& a_chars,
+        bool a_charUnder, bool a_log)
+    {
+        if (!_model.IsPaginated() || _model.PageCount() == 0) {
+            return std::nullopt;
+        }
+        a_page = _model.LeftPage() + static_cast<std::size_t>(a_hit.side);
+        if (a_page >= _model.PageCount()) {
+            if (a_charUnder) {
+                return std::nullopt;
+            }
+            // the empty page after the last one: the end of the book
+            a_page = _model.PageCount() - 1;
+            const std::u16string_view text(_model.Text());
+            a_chars = core::CountCodePoints(text.substr(_model.PageStart(a_page), _model.PageEnd(a_page) - _model.PageStart(a_page)));
+            return _model.PageEnd(a_page);
+        }
+        const auto slot = _model.SlotForPage(a_page);
+        if (!slot) {
+            return std::nullopt;
+        }
+        const auto chars = Flash::CharAtPoint(Flash::BookMovie(), *slot, a_hit.fx, a_hit.fy, a_log, a_charUnder);
+        if (!chars) {
+            return std::nullopt;
+        }
+        a_chars = *chars;
+        // Flash characters (code points) -> UTF-16 position in the book
+        const std::u16string_view text(_model.Text());
+        const std::size_t         end = _model.PageEnd(a_page);
+        std::size_t               pos = _model.PageStart(a_page);
+        for (std::size_t n = 0; n < *chars && pos < end; ++n) {
+            pos += (text[pos] >= 0xD800 && text[pos] <= 0xDBFF && pos + 1 < end) ? 2 : 1;
+        }
+        return pos;
+    }
+
+    void BookSession::MouseDown(const BookScene::PageHit& a_hit, bool a_doubleClick)
+    {
+        std::scoped_lock lock(_lock);
+        _dragging = false;
+        if (!_open || _navigating) {
+            return;
+        }
+        if (BookNotes::IsOpen()) {
+            BookNotes::Close();  // a click without Shift sends the note away
+            return;
+        }
+        if (Debug()) {
+            logger::info("mouse: {} page uv ({:.3f}, {:.3f}) field ({:.3f}, {:.3f}) inText={} double={}", a_hit.side == 0 ? "left" : "right", a_hit.u,
+                a_hit.v, a_hit.fx, a_hit.fy, a_hit.inText, a_doubleClick);
+        }
+        std::size_t page = 0, chars = 0;
+        if (FillSession::IsActive()) {
+            if (const auto pos = ClickPosition(a_hit, page, chars, true, Debug())) {
+                FillSession::ClickAt(*pos);
+            }
+            return;
+        }
+        // anywhere on the page counts (the nearest caret): a word at the page's edge stays reachable
+        if (_temporary) {
+            return;
+        }
+        const auto pos = ClickPosition(a_hit, page, chars, false, Debug());
+        if (!pos) {
+            return;
+        }
+        auto* movie = Flash::BookMovie();
+        if (!_writing) {
+            StartWriting(*pos);
+        } else if (_editing && _editPage == page) {
+            if (a_doubleClick) {
+                Flash::SelectWord(movie, chars);
+            } else {
+                Flash::SelectRange(movie, chars, chars);
+            }
+            _lastAction = Action::kNone;
+        } else {
+            if (_editing) {
+                Commit();
+            }
+            _lastAction = Action::kNone;
+            EditAt(*pos, page);
+        }
+        _dragging = _writing.load() && !a_doubleClick;
+        _dragPage = page;
+        _dragAnchor = chars;
+    }
+
+    void BookSession::MouseDrag(const BookScene::PageHit& a_hit)
+    {
+        std::scoped_lock lock(_lock);
+        if (!_dragging || !_editing || _editPage != _dragPage) {
+            return;
+        }
+        std::size_t page = 0, chars = 0;
+        if (!ClickPosition(a_hit, page, chars) || page != _dragPage) {
+            return;
+        }
+        Flash::SelectRange(Flash::BookMovie(), _dragAnchor, chars);
+    }
+
+    void BookSession::MouseUp()
+    {
+        std::scoped_lock lock(_lock);
+        _dragging = false;
+    }
+
     // ------------------------------------------------------------------ keyboard
 
     void BookSession::TypeChar(std::uint32_t a_char)
     {
         std::scoped_lock lock(_lock);
+        if (_noteWriting) {
+            const bool space = a_char == u' ';  // undo steps: one per word, as in the book
+            if (_lastAction != Action::kTyping || (_lastCharWasSpace && !space)) {
+                NoteCheckpoint();
+            }
+            _lastAction = Action::kTyping;
+            _lastCharWasSpace = space;
+            Flash::SendChar(Flash::BookMovie(), a_char);
+            return;
+        }
         if (_editing && EditRules::Get().AppendOnly() && !AtInkEnd()) {
             _pendingChars.push_back(a_char);  // typed after the move to the end of the book
             MoveToInkEnd();
@@ -648,6 +904,15 @@ namespace engine
     void BookSession::EditKey(RE::GFxKey::Code a_key, bool a_shift)
     {
         std::scoped_lock lock(_lock);
+        if (_noteWriting) {
+            const bool deleting = a_key == RE::GFxKey::kBackspace || a_key == RE::GFxKey::kDelete;
+            if (deleting && _lastAction != Action::kDeleting) {
+                NoteCheckpoint();
+            }
+            _lastAction = deleting ? Action::kDeleting : Action::kNone;
+            Flash::EditKey(Flash::BookMovie(), a_key, a_shift);
+            return;
+        }
         if (_editing) {
             const bool deleting = a_key == RE::GFxKey::kBackspace || a_key == RE::GFxKey::kDelete;
             if (deleting && !EditRules::Get().CanDelete()) {
@@ -679,6 +944,12 @@ namespace engine
     void BookSession::NewParagraph()
     {
         std::scoped_lock lock(_lock);
+        if (_noteWriting) {
+            NoteCheckpoint();
+            _lastAction = Action::kNone;
+            Flash::InsertParagraph(Flash::BookMovie());
+            return;
+        }
         if (_editing && EditRules::Get().AppendOnly() && !AtInkEnd()) {
             MoveToInkEnd();
             if (!_editing) {
@@ -703,7 +974,7 @@ namespace engine
     void BookSession::SelectAll()
     {
         std::scoped_lock lock(_lock);
-        if (_editing) {
+        if (_editing || _noteWriting) {
             _lastAction = Action::kNone;
             Flash::SelectAll(Flash::BookMovie());
         }
@@ -712,14 +983,22 @@ namespace engine
     void BookSession::Copy()
     {
         std::scoped_lock lock(_lock);
-        if (!_editing) {
-            return;
+        if (_noteWriting) {
+            const auto note = NoteSnapshot();
+            if (!note || note->selectionBegin == note->selectionEnd) {
+                return;
+            }
+            _clipboard = note->doc.Slice(note->selectionBegin, note->selectionEnd);
+        } else {
+            if (!_editing) {
+                return;
+            }
+            const auto state = Snapshot();
+            if (!state || state->selectionBegin == state->selectionEnd) {
+                return;
+            }
+            _clipboard = state->doc.Slice(state->selectionBegin, state->selectionEnd);
         }
-        const auto state = Snapshot();
-        if (!state || state->selectionBegin == state->selectionEnd) {
-            return;
-        }
-        _clipboard = state->doc.Slice(state->selectionBegin, state->selectionEnd);
         _clipboardPlain = core::ToClipboardText(_clipboard);
         if (!Clipboard::SetText(_clipboardPlain)) {
             logger::warn("Copy: could not write the Windows clipboard (kept for pasting in books)");
@@ -732,6 +1011,16 @@ namespace engine
     void BookSession::Cut()
     {
         std::scoped_lock lock(_lock);
+        if (_noteWriting) {
+            Copy();
+            if (_clipboard.Empty()) {
+                return;
+            }
+            NoteCheckpoint();
+            _lastAction = Action::kNone;
+            Flash::EditKey(Flash::BookMovie(), RE::GFxKey::kDelete, false);  // deletes the selection
+            return;
+        }
         if (!_editing) {
             return;
         }
@@ -747,6 +1036,25 @@ namespace engine
     void BookSession::Paste()
     {
         std::scoped_lock lock(_lock);
+        if (_noteWriting) {
+            // the Windows clipboard's text (what we copied is on it too), in place of the selection; a
+            // note too full for it continues on a new one (OnPageOverflow)
+            auto text = Clipboard::GetText().value_or(_clipboardPlain);
+            if (text.empty()) {
+                return;
+            }
+            for (std::size_t at = 0; (at = text.find(u'\n', at)) != std::u16string::npos;) {  // Flash's paragraph break is "\r"
+                if (at > 0 && text[at - 1] == u'\r') {
+                    text.erase(at, 1);
+                } else {
+                    text[at++] = u'\r';
+                }
+            }
+            NoteCheckpoint();
+            _lastAction = Action::kNone;
+            Flash::InsertText(Flash::BookMovie(), text);
+            return;
+        }
         if (!_editing) {
             return;
         }
@@ -804,6 +1112,17 @@ namespace engine
     void BookSession::Undo()
     {
         std::scoped_lock lock(_lock);
+        if (_noteWriting) {
+            auto current = NoteSnapshot();
+            if (!current) {
+                return;
+            }
+            if (auto entry = _noteHistory.Undo({ std::move(current->doc), current->caret })) {
+                _lastAction = Action::kNone;
+                BookNotes::RestoreDraft(entry->doc, entry->caret);
+            }
+            return;
+        }
         if (!_writing) {
             return;
         }
@@ -828,6 +1147,17 @@ namespace engine
     void BookSession::Redo()
     {
         std::scoped_lock lock(_lock);
+        if (_noteWriting) {
+            auto current = NoteSnapshot();
+            if (!current) {
+                return;
+            }
+            if (auto entry = _noteHistory.Redo({ std::move(current->doc), current->caret })) {
+                _lastAction = Action::kNone;
+                BookNotes::RestoreDraft(entry->doc, entry->caret);
+            }
+            return;
+        }
         if (!_writing) {
             return;
         }
@@ -851,6 +1181,9 @@ namespace engine
 
     void BookSession::Command(EditCommand a_command)
     {
+        if (_noteWriting && (a_command == EditCommand::kToggleBookmark || a_command == EditCommand::kNextBookmark)) {
+            return;  // bookmarks are the book's
+        }
         switch (a_command) {
         case EditCommand::kSelectAll: SelectAll(); break;
         case EditCommand::kCopy: Copy(); break;
@@ -872,7 +1205,7 @@ namespace engine
     void BookSession::ToggleFormat(EditCommand a_format)
     {
         std::scoped_lock lock(_lock);
-        if (!_editing) {
+        if (!_editing && !_noteWriting) {
             return;
         }
         const char* kind = a_format == EditCommand::kBold      ? "bold" :
@@ -884,7 +1217,11 @@ namespace engine
         if (!kind) {
             return;
         }
-        Checkpoint();
+        if (_noteWriting) {
+            NoteCheckpoint();
+        } else {
+            Checkpoint();
+        }
         _lastAction = Action::kNone;
         Flash::ToggleFormat(Flash::BookMovie(), kind);
     }
@@ -959,6 +1296,28 @@ namespace engine
         state.selectionBegin = start + core::CodePointsToUnits(content.text, edited->selectionBegin);
         state.selectionEnd = start + core::CodePointsToUnits(content.text, edited->selectionEnd);
         return state;
+    }
+
+    std::optional<BookSession::NoteState> BookSession::NoteSnapshot()
+    {
+        const auto edited = Flash::PeekEdit(Flash::BookMovie());
+        if (!edited) {
+            return std::nullopt;
+        }
+        bool      exact = false;
+        NoteState state{ core::ImportFlashPage(edited->html, edited->text, core::CharStyle{}, exact), edited->caret, 0, 0 };
+        const auto from = std::min(edited->selectionBegin, edited->selectionEnd);
+        const auto to = std::max(edited->selectionBegin, edited->selectionEnd);
+        state.selectionBegin = core::CodePointsToUnits(state.doc.text, from);
+        state.selectionEnd = core::CodePointsToUnits(state.doc.text, to);
+        return state;
+    }
+
+    void BookSession::NoteCheckpoint()
+    {
+        if (auto state = NoteSnapshot()) {
+            _noteHistory.Push({ std::move(state->doc), state->caret });
+        }
     }
 
     void BookSession::Checkpoint()

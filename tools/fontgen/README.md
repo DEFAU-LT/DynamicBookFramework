@@ -21,3 +21,12 @@ Regenerate (needs Python 3; Pillow only for the preview):
     python make_book_fonts.py <fonts_en.swf from Skyrim - Interface.bsa> BookFonts.swf preview.png
 
 then compress it (or keep it uncompressed: SwfSplice reads both) and copy it to swf/fonts/.
+
+UI overhauls that map `$SkyrimBooks` / `$HandwrittenFont` to other fonts (see their fontconfig.txt) get
+the same copies made from their fonts, which may be DefineFont2 (converted to DefineFont3 units):
+
+    python make_book_fonts.py --books "<overhaul font swf>:<font name>" ^
+        --handwritten "<fonts_en.swf or overhaul swf>:<font name>" BookFonts.swf preview.png
+
+Put the result in `swf/fonts/patches/<overhaul>/BookFonts.swf`; build-swf builds a book.swf from it
+(`dist/patches/<overhaul>/Interface/book.swf`). That book.swf is the overhaul's patch.

@@ -1,0 +1,5 @@
+{
+    "name": "Dynamic Book Framework",
+    "description": "Your character reads or writes while a book is open, through Offset Movement Animation (DynamicBookFramework.esp, DBF_BookState: 1 reading, 2 writing).",
+    "author": ""
+}

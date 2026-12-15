@@ -1,6 +1,8 @@
 #include "engine/Storage.h"
 
 #include "core/SaveFormat.h"
+#include "engine/BookNotes.h"
+#include "engine/CreatedBooks.h"
 
 namespace engine::Storage
 {
@@ -17,6 +19,8 @@ namespace engine::Storage
         constexpr std::uint32_t kAccessRecord = FourCC("ACCS");
         constexpr std::uint32_t kAccessVersion = 1;
         constexpr std::uint32_t kBookmarksRecord = FourCC("BMRK");
+        constexpr std::uint32_t kCreatedRecord = FourCC("CBOK");
+        constexpr std::uint32_t kNotesRecord = FourCC("NOTS");  // notes pinned to books (BookNotes)
 
         std::mutex                                     g_lock;
         std::unordered_map<RE::FormID, core::RichText> g_books;
@@ -114,6 +118,7 @@ namespace engine::Storage
 
         void OnSave(SKSE::SerializationInterface* a_intfc)
         {
+            CreatedBooks::Save(a_intfc, kCreatedRecord);  // first: the books themselves
             std::vector<core::StoredBook> books;
             {
                 std::scoped_lock lock(g_lock);
@@ -130,6 +135,7 @@ namespace engine::Storage
             logger::info("Save: {} edited books ({} bytes)", books.size(), bytes.size());
             SaveAccess(a_intfc);
             SaveBookmarks(a_intfc);
+            BookNotes::Save(a_intfc, kNotesRecord);  // after CBOK: the notes are created books
         }
 
         void OnLoad(SKSE::SerializationInterface* a_intfc)
@@ -143,6 +149,14 @@ namespace engine::Storage
                 }
                 if (type == kBookmarksRecord) {
                     LoadBookmarks(a_intfc, version, length);
+                    continue;
+                }
+                if (type == kCreatedRecord) {
+                    CreatedBooks::Load(a_intfc, version, length);
+                    continue;
+                }
+                if (type == kNotesRecord) {
+                    BookNotes::Load(a_intfc, version, length);
                     continue;
                 }
                 if (type != kBooksRecord) {
@@ -172,11 +186,22 @@ namespace engine::Storage
                     ++loaded;
                 }
             }
+            // Text and bookmarks of a created book whose form did not come back (renumbered by the
+            // engine) belong to no book any more; another form may now have that FormID.
+            {
+                std::scoped_lock lock(g_lock);
+                const auto       orphan = [](RE::FormID a_id) { return (a_id >> 24) == 0xFF && !CreatedBooks::IsCreated(a_id); };
+                std::erase_if(g_books, [&](const auto& a_entry) { return orphan(a_entry.first); });
+                std::erase_if(g_bookmarks, [&](const auto& a_entry) { return orphan(a_entry.first); });
+                std::erase_if(g_access, [&](const auto& a_entry) { return orphan(a_entry.first); });
+            }
             logger::info("Load: {} edited books{}", loaded, dropped ? std::format(" ({} dropped)", dropped) : "");
         }
 
         void OnRevert(SKSE::SerializationInterface*)
         {
+            CreatedBooks::Revert();
+            BookNotes::Revert();
             std::scoped_lock lock(g_lock);
             g_books.clear();
             g_access.clear();

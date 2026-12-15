@@ -1,6 +1,10 @@
 #include "Settings.h"
 #include "api/Api.h"
+#include "engine/BookAnimations.h"
 #include "engine/BookMenuHook.h"
+#include "engine/Migration.h"
+#include "engine/PageDiagnostics.h"
+#include "engine/CreatedBooks.h"
 #include "engine/EditInput.h"
 #include "engine/ScaleformApi.h"
 #include "engine/Storage.h"
@@ -19,8 +23,20 @@ namespace
         if (a_msg->type == SKSE::MessagingInterface::kPostPostLoad && Settings::Get().debug) {
             api::SelfTest();  // asks the way other plugins do (kPostPostLoad or later)
         }
+        if ((a_msg->type == SKSE::MessagingInterface::kPreLoadGame || a_msg->type == SKSE::MessagingInterface::kSaveGame) && a_msg->data) {
+            // the save's file name: which 1.x save history it continues (Migration)
+            engine::Migration::OnLoadingSave(std::string_view(static_cast<const char*>(a_msg->data), a_msg->dataLen));
+        }
+        if (a_msg->type == SKSE::MessagingInterface::kPostLoadGame) {
+            engine::CreatedBooks::RebuildWorldCopies();
+            engine::BookAnimations::Clear();  // a save made while the global was set
+        }
+        if (a_msg->type == SKSE::MessagingInterface::kNewGame) {
+            engine::BookAnimations::Clear();
+        }
         if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
             engine::EditInput::Register();
+            engine::BookAnimations::Install();
         }
     }
 }
@@ -38,6 +54,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
     features::Hardcore::Install();
 
     engine::BookMenuHook::Install();
+    engine::PageDiagnostics::Install();
     engine::Storage::Register();
     if (!engine::ScaleformApi::Register()) {
         return false;

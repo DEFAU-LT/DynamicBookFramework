@@ -47,6 +47,18 @@ namespace core
         std::uint32_t formID{ 0 };
         Bookmarks     marks;
     };
+    // Books created in game (cosave record CBOK): which runtime form is which book.
+    inline constexpr std::uint32_t kCreatedBooksVersion = 1;
+    struct CreatedBook
+    {
+        std::uint32_t  formID{ 0 };    // runtime form (0xFF......), kept in the save by the engine
+        std::uint32_t  templateID{ 0 };  // the book it takes its look from (0: none)
+        std::u16string title;
+        friend bool    operator==(const CreatedBook&, const CreatedBook&) = default;
+    };
+    std::vector<std::uint8_t>               EncodeCreatedBooks(std::span<const CreatedBook> a_books);
+    std::optional<std::vector<CreatedBook>> DecodeCreatedBooks(std::span<const std::uint8_t> a_bytes, std::uint32_t a_version);
+
     std::vector<std::uint8_t>                   EncodeBookmarks(std::span<const StoredBookmarks> a_books);
     std::optional<std::vector<StoredBookmarks>> DecodeBookmarks(std::span<const std::uint8_t> a_bytes, std::uint32_t a_version);
 }

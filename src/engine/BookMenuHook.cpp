@@ -1,7 +1,16 @@
 #include "engine/BookMenuHook.h"
 
+#include "engine/NoteOverlay.h"
+#include "engine/PageDiagnostics.h"
+
 #include "Settings.h"
+#include "engine/BookAnimations.h"
+#include "engine/BookMouse.h"
+#include "engine/BookNotes.h"
 #include "engine/BookSession.h"
+#include "engine/FillSession.h"
+
+#include <array>
 
 namespace engine::BookMenuHook
 {
@@ -9,6 +18,13 @@ namespace engine::BookMenuHook
     {
         using Result = RE::UI_MESSAGE_RESULTS;
         using Type = RE::UI_MESSAGE_TYPE;
+
+        // each page's own image while it is covered, to put back; forgotten whenever a book opens (a new
+        // book model may sit where the last one was: nothing of it is kept between books)
+        std::array<std::optional<std::int32_t>, 4> g_pageOwn;
+
+        void ForgetPages() { g_pageOwn = {}; }
+
 
         const char* UserEventName(const RE::UIMessage& a_msg)
         {
@@ -24,14 +40,55 @@ namespace engine::BookMenuHook
                 const auto type = *a_msg.type;
 
                 switch (type) {
+                case Type::kShow:
+                    {
+                        ForgetPages();
+                        const auto result = _original(a_this, a_msg);
+                        BookMouse::OnMenuShow(a_this);
+                        return result;
+                    }
+
                 case Type::kHide:
                 case Type::kForceHide:
+                    // the first kHide starts the book's closing (the note swings away meanwhile); the
+                    // last one (closeMenu set) or a forced one removes the menu and the note with it
+                    if (type == Type::kForceHide || a_this->GetRuntimeData().closeMenu) {
+                        NoteOverlay::Reset();
+                    }
+                    if (session.IsOpen()) {
+                        BookNotes::OnBookClosing();  // while the book can still redraw its pages
+                    }
                     session.OnMenuClose();
+                    BookNotes::OnBookClose();
+                    BookAnimations::Clear();
+                    BookMouse::OnMenuHide(a_this);
                     break;
 
                 case Type::kUserEvent:
                     // our own page turns (caret moved to a page that is not on screen) go through
                     if (a_msg.data && session.ConsumeOwnTurnEvent(static_cast<const RE::BSUIMessageData*>(a_msg.data)->fixedStr)) {
+                        break;
+                    }
+                    // a click for the book notes turns no page (the game maps the mouse buttons to Prev/NextPage)
+                    if (const auto* events = RE::UserEvents::GetSingleton(); events && a_msg.data && BookMouse::FromNotesPress()) {
+                        const auto& name = static_cast<const RE::BSUIMessageData*>(a_msg.data)->fixedStr;
+                        if (name == events->prevPage || name == events->nextPage || name == events->leftEquip || name == events->rightEquip) {
+                            return Result::kHandled;
+                        }
+                    }
+                    // the game's mouse page turns: the mouse is ours (clicks write; pages turn with the keys)
+                    if (const auto* events = RE::UserEvents::GetSingleton(); events && a_msg.data && BookMouse::FromOurPress()) {
+                        const auto& name = static_cast<const RE::BSUIMessageData*>(a_msg.data)->fixedStr;
+                        if (name == events->leftEquip || name == events->rightEquip) {
+                            return Result::kHandled;
+                        }
+                    }
+                    if (FillSession::IsActive() && !session.IsCapturingInput()) {
+                        // a puzzle page: keys go to its blanks; Esc (Cancel) still closes the book
+                        const auto* events = RE::UserEvents::GetSingleton();
+                        if (!events || !a_msg.data || static_cast<const RE::BSUIMessageData*>(a_msg.data)->fixedStr != events->cancel) {
+                            return Result::kHandled;
+                        }
                         break;
                     }
                     if (session.IsCapturingInput()) {
@@ -50,7 +107,7 @@ namespace engine::BookMenuHook
 
                 case Type::kScaleformEvent:
                     // Keyboard reaches the edit field through our input sink, never through the menu.
-                    if (session.IsCapturingInput()) {
+                    if (session.IsCapturingInput() || FillSession::IsActive()) {
                         return Result::kHandled;
                     }
                     break;
@@ -72,6 +129,82 @@ namespace engine::BookMenuHook
             {
                 _original(a_this, a_interval, a_currentTime);
                 BookSession::Get().Tick();
+                NoteOverlay::Tick(a_interval);
+                BookNotes::Tick();  // after it: a note that has just landed lets the next click through
+            }
+
+            static inline REL::Relocation<decltype(Thunk)> _original;
+        };
+
+        // A book page that shows what a note on it shows has its own paper instead of its page image
+        // (put back once the note has left):
+        // - the right page (0x6A, 'Base Page2') under a note laid by ShowPageNote: the note shows that
+        //   image, so what is drawn there (another mod's picture) appears on the note only;
+        // - the page whose image is a spare slot holding a note's text or a codex (BookNotes): hidden
+        //   between turns, but the closing book flips it into view while the note swings away.
+        void PagesUnderNotes(RE::BookMenu* a_menu)
+        {
+            auto& data = a_menu->GetRuntimeData();
+            auto* model = data.bookModel.get();
+            if (!model) {
+                return;
+            }
+            for (int i = 0; i < 4; ++i) {
+                // looked up every frame: no pointer into the model is kept
+                auto* found = model->GetObjectByName(RE::BSFixedString(std::format("Base Page{}", i + 1)));
+                auto* geometry = found ? found->AsGeometry() : nullptr;
+                auto* shader = geometry ? geometry->GetGeometryRuntimeData().shaderProperty.get() : nullptr;
+                auto* base = shader ? shader->GetBaseMaterial() : nullptr;
+                if (!base || base->GetType() != RE::BSShaderMaterial::Type::kLighting) {
+                    continue;
+                }
+                auto&      own = g_pageOwn[i];
+                auto*      material = static_cast<RE::BSLightingShaderMaterialBase*>(base);
+                const auto image = own.value_or(material->diffuseRenderTargetSourceIndex);
+                const bool covered = (i == 1 && data.numRenderTargets >= 2 && NoteOverlay::CoversRightPageImage()) ||
+                                     (image >= 0 && NoteOverlay::ShowsOwnImage(image));
+                if (covered) {
+                    if (!own) {
+                        own = material->diffuseRenderTargetSourceIndex;
+                    }
+                    material->diffuseRenderTargetSourceIndex = -1;
+                } else if (own) {
+                    material->diffuseRenderTargetSourceIndex = *own;
+                    own.reset();
+                }
+            }
+        }
+
+        struct PreDisplay
+        {
+            static void Thunk(RE::BookMenu* a_this)
+            {
+                PagesUnderNotes(a_this);
+                // reading or writing animation (OAR), until the book starts closing
+                if (!a_this->GetRuntimeData().closeMenu) {
+                    BookAnimations::Update(BookSession::Get().IsWriting());
+                }
+                // a note read: once it has finished opening, its pose is what a laid-down note takes
+                static RE::NiAVObject* seen = nullptr;
+                static int             frames = 0;
+                auto&                  data = a_this->GetRuntimeData();
+                if (data.bookModel.get() != seen) {
+                    seen = data.bookModel.get();
+                    frames = 0;
+                    if (seen) {
+                        PageDiagnostics::ArmSoon();  // bDebug: record a frame of this book's pages ([diag])
+                    }
+                }
+                PageDiagnostics::BeginFrame(a_this);
+                // (again later: on a fast machine 150 frames may come before the unfolding ends)
+                if (seen && data.isNote && !data.closeMenu) {
+                    ++frames;
+                    if (frames == 150 || frames == 400 || frames == 900) {
+                        NoteOverlay::CapturePose(seen);
+                    }
+                }
+                _original(a_this);
+                PageDiagnostics::EndFrame();
             }
 
             static inline REL::Relocation<decltype(Thunk)> _original;
@@ -83,6 +216,7 @@ namespace engine::BookMenuHook
         REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_BookMenu[0] };
         ProcessMessage::_original = vtbl.write_vfunc(0x4, ProcessMessage::Thunk);
         AdvanceMovie::_original = vtbl.write_vfunc(0x5, AdvanceMovie::Thunk);
-        logger::info("Hooked BookMenu::ProcessMessage and AdvanceMovie");
+        PreDisplay::_original = vtbl.write_vfunc(0x7, PreDisplay::Thunk);
+        logger::info("Hooked BookMenu::ProcessMessage, AdvanceMovie and PreDisplay");
     }
 }

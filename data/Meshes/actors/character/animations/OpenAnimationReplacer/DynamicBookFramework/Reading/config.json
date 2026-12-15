@@ -1,0 +1,30 @@
+{
+    "name": "Reading",
+    "description": "Replaces Offset Movement Animation's clip while a book or note is open: the upper body holds the book, standing, sitting or riding.",
+    "priority": 9100,
+    "interruptible": true,
+    "conditions": [
+        {
+            "condition": "IsActorBase",
+            "requiredVersion": "1.0.0.0",
+            "Actor base": {
+                "pluginName": "Skyrim.esm",
+                "formID": "7"
+            }
+        },
+        {
+            "condition": "CompareValues",
+            "requiredVersion": "1.0.0.0",
+            "Value A": {
+                "form": {
+                    "pluginName": "DynamicBookFramework.esp",
+                    "formID": "800"
+                }
+            },
+            "Comparison": "==",
+            "Value B": {
+                "value": 1.0
+            }
+        }
+    ]
+}

@@ -9,7 +9,7 @@ trap 'rm -rf "$alias"' EXIT
 printf '#include "%s/tools/compilecheck/stubs/Windows.h"\n' "$(pwd)" > "$alias/windows.h"
 for f in src/*.cpp src/engine/*.cpp src/features/*.cpp src/api/*.cpp; do
     if ! g++ -std=c++23 -fsyntax-only -fshort-wchar -Wall -Wextra -Wno-unused-parameter -Wno-multichar -Wno-deprecated-declarations \
-        -Itools/compilecheck/stubs -I"$alias" -Iinclude -Isrc -include include/PCH.h "$f"; then
+        "-D__declspec(...)=" "-D__uuidof(x)=(*(REX::W32::GUID*)nullptr)" -D__stdcall= -isystem tools/compilecheck/stubs -Itools/compilecheck/stubs -I"$alias" -Iinclude -Isrc -include include/PCH.h "$f"; then
         echo "FAILED: $f"
         status=1
     fi
