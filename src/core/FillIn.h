@@ -79,11 +79,9 @@ namespace core
         void Judge(const std::vector<bool>& a_right);
         // Temporary letters in other unsolved blanks; cleared by the next Type.
         void ShowHints(std::vector<FillGuess> a_hints);
-        void ClearHints() { _hints.clear(); }
         // Letters that stay shown in unsolved blanks (until solved; typing over one shows the guess):
         // easy mode, a found letter's other places. Added to the ones already kept.
         void KeepHints(const std::vector<FillGuess>& a_hints);
-        [[nodiscard]] const std::vector<FillGuess>& KeptHints() const noexcept { return _kept; }
         [[nodiscard]] const std::vector<FillGuess>& Hints() const noexcept { return _hints; }
 
         // Writes the blanks into a_doc: solved letters in a_solved style, the typed guess and the

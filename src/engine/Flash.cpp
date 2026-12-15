@@ -105,14 +105,27 @@ namespace engine::Flash
             return;
         }
         const auto menu = ui->GetMenu<RE::BookMenu>();
-        if (!menu || !REL::Module::IsAE()) {
-            return;  // SE: the address is not known here yet
+        if (!menu || REL::Module::IsVR()) {
+            return;  // VR: not looked at
         }
         // registers the image with the game's image loader under the path the page asks for
-        // (BookMenu::PreloadImagesFromText, AE 51055; docs/Design.md 10j)
+        // (BookMenu::PreloadImagesFromText, AE 51055, SE 50124 by the SE<->AE ID map; docs/Design.md 10j)
+        static const REL::Relocation<std::uintptr_t> fn{ REL::ID(REL::Module::IsAE() ? 51055u : 50124u) };
+        static const bool looksRight = [] {
+            // both start with `test r8d, r8d` (no text: nothing to do); anything else: not called
+            const auto* code = reinterpret_cast<const std::uint8_t*>(fn.address());
+            const bool  ok = code[0] == 0x45 && code[1] == 0x85 && code[2] == 0xC0;
+            if (!ok) {
+                logger::warn("Images: the game's image preloader was not recognised in this game version; pictures in books are off");
+            }
+            return ok;
+        }();
+        if (!looksRight) {
+            return;
+        }
         std::string tag = "<img src='" + a_src + "'>";  // the function edits the text (quotes)
         using func_t = void(RE::BookMenu*, char*, std::uint32_t);
-        static REL::Relocation<func_t> preload{ REL::ID(51055) };
+        static REL::Relocation<func_t> preload{ fn.address() };
         preload(menu.get(), tag.data(), static_cast<std::uint32_t>(tag.size()));
         auto* manager = RE::BSScaleformManager::GetSingleton();
         auto* loader = manager ? manager->imageLoader.get() : nullptr;
@@ -271,16 +284,6 @@ namespace engine::Flash
         if (a_movie) {
             a_movie->HandleEvent(RE::GFxEvent(a_focus ? RE::GFxEvent::EventType::kSetFocus : RE::GFxEvent::EventType::kKillFocus));
         }
-    }
-
-    void SendKey(RE::GFxMovieView* a_movie, RE::GFxKey::Code a_key, bool a_down)
-    {
-        if (!a_movie) {
-            return;
-        }
-        const RE::GFxKeyEvent event(a_down ? RE::GFxEvent::EventType::kKeyDown : RE::GFxEvent::EventType::kKeyUp,
-            a_key, 0, 0, RE::GFxSpecialKeysState{});
-        a_movie->HandleEvent(event);
     }
 
     void SendChar(RE::GFxMovieView* a_movie, std::uint32_t a_char)

@@ -11,7 +11,7 @@
 // docs/Design.md 10l.
 namespace engine::PageDiagnostics
 {
-    void Install();                      // at plugin load (AE): the paper-copy hook, also the fix (see CopyPaper)
+    void Install();                      // at plugin load (SE / AE, not VR): the paper-copy hook, also the fix (see CopyPaper)
     void ArmSoon();                      // record a frame shortly (a book opened, a note laid)
     void BeginFrame(RE::BookMenu* a_menu);  // PreDisplay, before the game draws the pages
     void EndFrame();                     // PreDisplay, after

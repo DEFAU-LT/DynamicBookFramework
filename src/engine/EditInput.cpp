@@ -1,10 +1,10 @@
+#include "engine/Addons.h"
 #include "engine/EditInput.h"
 
 #include "Settings.h"
 #include "core/Shortcut.h"
 #include "engine/BookMouse.h"
 #include "engine/BookSession.h"
-#include "engine/BookNotes.h"
 #include "engine/FillSession.h"
 #include "engine/KeyboardLayout.h"
 
@@ -141,15 +141,7 @@ namespace engine
 
         // On a puzzle page keys go to its blanks, but to a note laid on the book while it is written on;
         // Enter with a note up (not a codex: read while solving) starts that.
-        bool NoteTakesKey(RE::InputEvent* a_event)
-        {
-            if (BookNotes::IsWriting()) {
-                return true;
-            }
-            const auto* button = a_event->AsButtonEvent();
-            return button && a_event->GetDevice() == RE::INPUT_DEVICE::kKeyboard && button->IsDown() &&
-                   button->GetIDCode() == Settings::Get().editKey && BookNotes::IsNoteUpForInput();
-        }
+        bool NoteTakesKey(RE::InputEvent* a_event) { return Addons::TakesKey(a_event); }
 
         void QueueChar(std::uint32_t a_char)
         {

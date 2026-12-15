@@ -33,7 +33,10 @@ namespace engine::ScaleformApi
                 const auto flag = [&](std::uint32_t i, bool a_default) {
                     return a_params.argCount > i && a_params.args[i].IsBool() ? a_params.args[i].GetBool() : a_default;
                 };
-                const int copies = BookSession::Get().OnBookOpen(html, flag(1, false), flag(2, true), flag(3, true));
+                const auto face = [&](std::uint32_t i) {
+                    return a_params.argCount > i && a_params.args[i].IsString() ? Flash::ToU16(a_params.args[i]) : std::u16string();
+                };
+                const int copies = BookSession::Get().OnBookOpen(html, flag(1, false), flag(2, true), flag(3, true), face(4), face(5));
                 a_params.retVal->SetNumber(copies);
             }
         };

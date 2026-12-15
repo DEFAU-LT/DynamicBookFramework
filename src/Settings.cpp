@@ -53,22 +53,10 @@ void Settings::Load()
 
     editKey = static_cast<std::uint32_t>(ini.GetLongValue("General", "iEditKey", static_cast<long>(editKey)));
     hardcore = ini.GetBoolValue("General", "bHardcore", hardcore);
+    inkAndQuill = ini.GetBoolValue("General", "bInkAndQuill", inkAndQuill);
     loreBooks = std::clamp(static_cast<int>(ini.GetLongValue("General", "iLoreBooks", loreBooks)), 0, 2);
     fontCopies = std::clamp(static_cast<int>(ini.GetLongValue("General", "iBoldItalicFonts", fontCopies)), -1, 1);
     mouse = ini.GetBoolValue("General", "bMouse", mouse);
-    noteOffset[0] = static_cast<float>(ini.GetDoubleValue("PageNote", "fOffsetX", noteOffset[0]));
-    noteOffset[1] = static_cast<float>(ini.GetDoubleValue("PageNote", "fOffsetY", noteOffset[1]));
-    noteOffset[2] = static_cast<float>(ini.GetDoubleValue("PageNote", "fOffsetZ", noteOffset[2]));
-    noteLeftOffset[0] = static_cast<float>(ini.GetDoubleValue("PageNote", "fLeftOffsetX", noteLeftOffset[0]));
-    noteLeftOffset[1] = static_cast<float>(ini.GetDoubleValue("PageNote", "fLeftOffsetY", noteLeftOffset[1]));
-    noteLeftOffset[2] = static_cast<float>(ini.GetDoubleValue("PageNote", "fLeftOffsetZ", noteLeftOffset[2]));
-    noteBrowseLift = std::clamp(static_cast<float>(ini.GetDoubleValue("PageNote", "fBrowseLift", noteBrowseLift)), 0.0f, 10.0f);
-    noteScale = std::clamp(static_cast<float>(ini.GetDoubleValue("PageNote", "fScale", noteScale)), 0.2f, 3.0f);
-    noteTilt = static_cast<float>(ini.GetDoubleValue("PageNote", "fTilt", noteTilt));
-    noteTurn = static_cast<float>(ini.GetDoubleValue("PageNote", "fTurn", noteTurn));
-    noteSlideSeconds = std::clamp(static_cast<float>(ini.GetDoubleValue("PageNote", "fSlideSeconds", noteSlideSeconds)), 0.1f, 3.0f);
-    noteCloseSeconds = std::clamp(static_cast<float>(ini.GetDoubleValue("PageNote", "fCloseSlideSeconds", noteCloseSeconds)), 0.1f, 3.0f);
-    notesUsePaper = ini.GetBoolValue("BookNotes", "bUsePaper", notesUsePaper);
     animations = ini.GetBoolValue("Animations", "bEnabled", animations);
     debug = ini.GetBoolValue("General", "bDebug", debug);
 
@@ -101,6 +89,7 @@ void Settings::Save() const
     ini.SetBoolValue("General", "bHardcore", hardcore,
         "; hardcore writing: ink is permanent. No Backspace/Delete/Cut/Undo, new text only after the last written character.\n"
         "; Formatting (bold, scratch out...) still works. Loading an earlier save is the only undo.");
+    ini.SetBoolValue("General", "bInkAndQuill", inkAndQuill, "; writing in a book or on a note needs an Inkwell and a Quill in your inventory (not used up)");
     ini.SetLongValue("General", "iLoreBooks", loreBooks,
         "; books that already have text when you find them (lore books, notes, letters). Blank books are always editable.\n"
         "; 0 = fully editable\n"
@@ -115,23 +104,6 @@ void Settings::Save() const
         false, true);
     ini.SetBoolValue("General", "bMouse", mouse, "; mouse in books: click to write there, drag to select, double-click a word (pages turn with the keys)");
     ini.SetBoolValue("General", "bDebug", debug, "; extra logging");
-    ini.SetDoubleValue("PageNote", "fOffsetX", noteOffset[0],
-        "; a note laid on the open book's right page (e.g. a codex): fine-tuning, in world units\n; X: left(-)/right, Y: into the page(-)/toward you, Z: down/up");
-    ini.SetDoubleValue("PageNote", "fOffsetY", noteOffset[1]);
-    ini.SetDoubleValue("PageNote", "fOffsetZ", noteOffset[2]);
-    ini.SetDoubleValue("PageNote", "fLeftOffsetX", noteLeftOffset[0],
-        "; a note on the left page (book notes), world units: X inward (-) / outward, Y away (-) / toward the camera, Z down / up");
-    ini.SetDoubleValue("PageNote", "fLeftOffsetY", noteLeftOffset[1]);
-    ini.SetDoubleValue("PageNote", "fLeftOffsetZ", noteLeftOffset[2]);
-    ini.SetDoubleValue("PageNote", "fBrowseLift", noteBrowseLift,
-        "; browsing notes: the one coming lies this much toward you over the one there (world units), then settles");
-    ini.SetDoubleValue("PageNote", "fScale", noteScale, "; size: times the size that fits the page");
-    ini.SetDoubleValue("PageNote", "fTilt", noteTilt, "; degrees it leans back like the page");
-    ini.SetDoubleValue("PageNote", "fTurn", noteTurn, "; degrees it is turned on the page");
-    ini.SetDoubleValue("PageNote", "fSlideSeconds", noteSlideSeconds, "; seconds the note takes to swing on or off the page");
-    ini.SetDoubleValue("PageNote", "fCloseSlideSeconds", noteCloseSeconds, "; seconds it takes to swing away while the book closes");
-    ini.SetBoolValue("BookNotes", "bUsePaper", notesUsePaper,
-        "; notes on books (Shift+click): each new note uses up a Roll of Paper (false: one roll in your pack is enough)");
     ini.SetBoolValue("Animations", "bEnabled", animations,
         "; your character reads or writes (standing or sitting) while a book is open; needs Open Animation Replacer, and Skyrim Souls RE (or another unpaused-menus mod) to be seen");
 
@@ -155,18 +127,10 @@ void Settings::ResetToDefaults()
     const Settings defaults{};
     editKey = defaults.editKey;
     hardcore = defaults.hardcore;
+    inkAndQuill = defaults.inkAndQuill;
     loreBooks = defaults.loreBooks;
     fontCopies = defaults.fontCopies;
     mouse = defaults.mouse;
-    noteOffset = defaults.noteOffset;
-    noteLeftOffset = defaults.noteLeftOffset;
-    noteBrowseLift = defaults.noteBrowseLift;
-    noteScale = defaults.noteScale;
-    noteTilt = defaults.noteTilt;
-    noteTurn = defaults.noteTurn;
-    noteSlideSeconds = defaults.noteSlideSeconds;
-    noteCloseSeconds = defaults.noteCloseSeconds;
-    notesUsePaper = defaults.notesUsePaper;
     animations = defaults.animations;
     debug = defaults.debug;
     for (const auto& info : kCommands) {

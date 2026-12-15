@@ -1,16 +1,17 @@
 #include "api/Api.h"
 
+#include "Settings.h"
+
 #include "DynamicBookFrameworkAPI.h"
 #include "core/Html.h"
 #include "core/Utf.h"
-#include "engine/BookNotes.h"
 #include "engine/BookSession.h"
+#include "engine/Addons.h"
 #include "engine/Books.h"
 #include "engine/CreatedBooks.h"
 #include "engine/Events.h"
 #include "engine/FillSession.h"
 #include "engine/Flash.h"
-#include "engine/NoteOverlay.h"
 #include "engine/Storage.h"
 
 #include <cstring>
@@ -96,6 +97,57 @@ namespace api
             }
             return marks;
         }
+
+        // A plugin's add-on (API v8) as one of the book menu's add-ons: types turned into the public ones.
+        class PublicAddon final : public engine::Addons::IBookAddon
+        {
+        public:
+            explicit PublicAddon(DBF_API::IBookAddon* a_addon) :
+                _addon(a_addon)
+            {}
+
+            [[nodiscard]] DBF_API::IBookAddon* Wrapped() const { return _addon; }
+
+            void OnBookClosing() override { _addon->OnBookClosing(); }
+            void OnBookClosed() override { _addon->OnBookClosed(); }
+            void OnMenuGone() override { _addon->OnMenuGone(); }
+            void OnClosingSwing() override { _addon->OnClosingSwing(); }
+            void OnPageTurn() override { _addon->OnPageTurn(); }
+            void OnFrame(float a_seconds) override { _addon->OnFrame(a_seconds); }
+            void OnNoteRead(RE::NiAVObject* a_note) override { _addon->OnNoteRead(a_note); }
+            bool OnMouse(bool a_right, bool a_shift) override { return _addon->OnMouse(a_right, a_shift); }
+            bool TakesClick() override { return _addon->TakesClick(); }
+            bool TakesKey(RE::InputEvent* a_event) override { return _addon->TakesKey(a_event); }
+            std::optional<std::u16string> SlotText(std::size_t a_slot) override
+            {
+                const char16_t* html = _addon->SlotHtml(static_cast<std::int32_t>(a_slot));
+                return html ? std::optional(std::u16string(html)) : std::nullopt;
+            }
+            bool CoversPage(int a_page, int a_image, int a_renderTargets) override { return _addon->CoversPage(a_page, a_image, a_renderTargets); }
+            bool WantsWriting() override { return _addon->WantsWriting(); }
+            bool StartWriting() override { return _addon->StartWriting(); }
+            void StopWriting() override { _addon->StopWriting(); }
+            void OnOverflow() override { _addon->OnOverflow(); }
+            void RestoreDraft(const core::RichText& a_doc, std::size_t a_caret) override
+            {
+                _addon->RestoreDraft(core::ToUtf8(core::ExportHtml(a_doc, 0, a_doc.Size(), core::kBookExport)).c_str(), a_caret);
+            }
+            bool IsWriting() override { return _addon->IsWriting(); }
+            bool SetCodex(const char* a_id, const char* a_model, const char* a_image, float a_width, float a_height,
+                const DBF_API::PictureLayer* a_layers, std::int32_t a_layerCount, const DBF_API::PageMark2* a_marks, std::int32_t a_count,
+                const char* const* a_fonts, std::int32_t a_fontCount, std::uint32_t a_color, bool a_relevant) override
+            {
+                return _addon->SetCodex(a_id, a_model, a_image, a_width, a_height, a_layers, a_layerCount, a_marks, a_count, a_fonts,
+                    a_fontCount, a_color, a_relevant);
+            }
+            void RemoveCodex(const char* a_id) override { _addon->RemoveCodex(a_id); }
+
+        private:
+            DBF_API::IBookAddon* _addon;
+        };
+
+        std::mutex                               g_addonLock;
+        std::vector<std::unique_ptr<PublicAddon>> g_publicAddons;
 
         class Framework final : public DBF_API::IFramework1
         {
@@ -318,13 +370,7 @@ namespace api
                 if (a_side >= 0 && !slot) {
                     return false;
                 }
-                const int which = slot ? static_cast<int>(*slot) : -1;
-                // a note on the page shows the picture: it stays until the note has left
-                if (engine::NoteOverlay::CoversRightPageImage()) {
-                    engine::NoteOverlay::HidePictureWhenGone(which);
-                    return true;
-                }
-                return engine::Flash::HidePicture(movie, which);
+                return engine::Flash::HidePicture(movie, slot ? static_cast<int>(*slot) : -1);
             }
 
             bool HasPagePicture(std::int32_t a_side) const override
@@ -334,30 +380,29 @@ namespace api
                 return movie && slot && engine::Flash::HasPicture(movie, *slot);
             }
 
-            bool ShowPageNote(const char* a_model, [[maybe_unused]] const char* a_texture) override
+            // v3's note laid on the right page moved to Side Notes with the notes (its codex browsing replaces it)
+            bool ShowPageNote([[maybe_unused]] const char* a_model, [[maybe_unused]] const char* a_texture) override
             {
-                return a_model && *a_model && engine::NoteOverlay::Show(a_model);  // a_texture: unused (the note shows the right page)
+                static std::once_flag once;
+                std::call_once(once, [] { logger::info("API: ShowPageNote is retired (Side Notes lays notes on books)"); });
+                return false;
             }
 
-            bool HidePageNote() override { return engine::NoteOverlay::Hide(); }
+            bool HidePageNote() override { return false; }
 
-            bool HasPageNote() const override { return engine::NoteOverlay::IsShown(); }
+            bool HasPageNote() const override { return false; }
 
+            // codices go to the add-on that browses them (Side Notes); v4's marks are v5's with one font
             bool SetBookCodex(const char* a_id, const char* a_model, const char* a_image, float a_width, float a_height,
                 const DBF_API::PageMark* a_marks, std::int32_t a_count, const char* a_font, std::uint32_t a_color, bool a_relevant) override
             {
-                if (!a_id || !*a_id || !a_model || !*a_model || !a_image || !*a_image || a_width <= 0 || a_height <= 0) {
-                    return false;
+                std::vector<DBF_API::PageMark2> marks;
+                for (std::int32_t i = 0; a_marks && i < a_count; ++i) {
+                    marks.push_back({ a_marks[i].x, a_marks[i].y, a_marks[i].width, a_marks[i].height, a_marks[i].letter, 0, 0xFFFFFFFF });
                 }
-                engine::BookNotes::Codex codex;
-                codex.model = a_model;
-                codex.image = PictureImage(a_image);
-                codex.width = a_width;
-                codex.height = a_height;
-                codex.marks = PictureMarks(a_marks, a_count);
-                codex.font = a_font && *a_font ? a_font : "$HandwrittenFont";
-                codex.color = a_color & 0xFFFFFF;
-                return engine::BookNotes::SetCodex(a_id, std::move(codex), a_relevant);
+                const char* fonts[] = { a_font && *a_font ? a_font : "$HandwrittenFont" };
+                return SetBookCodex3(a_id, a_model, a_image, a_width, a_height, nullptr, 0, marks.data(), static_cast<std::int32_t>(marks.size()),
+                    fonts, 1, a_color, a_relevant);
             }
 
             bool ShowPagePicture2(std::int32_t a_side, const char* a_image, float a_width, float a_height, const DBF_API::PageMark2* a_marks,
@@ -375,18 +420,7 @@ namespace api
             bool SetBookCodex2(const char* a_id, const char* a_model, const char* a_image, float a_width, float a_height, const DBF_API::PageMark2* a_marks,
                 std::int32_t a_count, const char* const* a_fonts, std::int32_t a_fontCount, std::uint32_t a_color, bool a_relevant) override
             {
-                if (!a_id || !*a_id || !a_model || !*a_model || !a_image || !*a_image || a_width <= 0 || a_height <= 0) {
-                    return false;
-                }
-                engine::BookNotes::Codex codex;
-                codex.model = a_model;
-                codex.image = PictureImage(a_image);
-                codex.width = a_width;
-                codex.height = a_height;
-                codex.marks = PictureMarks2(a_marks, a_count, a_fontCount);
-                codex.font = PictureFonts(a_fonts, a_fontCount);  // book.swf splits "a|b" and picks each mark's
-                codex.color = a_color & 0xFFFFFF;
-                return engine::BookNotes::SetCodex(a_id, std::move(codex), a_relevant);
+                return SetBookCodex3(a_id, a_model, a_image, a_width, a_height, nullptr, 0, a_marks, a_count, a_fonts, a_fontCount, a_color, a_relevant);
             }
 
             bool ShowPagePicture3(std::int32_t a_side, const char* a_image, float a_width, float a_height, const DBF_API::PictureLayer* a_layers,
@@ -409,25 +443,133 @@ namespace api
                 if (!a_id || !*a_id || !a_model || !*a_model || !a_image || !*a_image || a_width <= 0 || a_height <= 0) {
                     return false;
                 }
-                engine::BookNotes::Codex codex;
-                codex.model = a_model;
-                codex.image = PictureWithLayers(a_image, a_layers, a_layerCount);
-                codex.width = a_width;
-                codex.height = a_height;
-                codex.marks = PictureMarks2(a_marks, a_count, a_fontCount);
-                codex.font = PictureFonts(a_fonts, a_fontCount);
-                codex.color = a_color & 0xFFFFFF;
-                return engine::BookNotes::SetCodex(a_id, std::move(codex), a_relevant);
+                return engine::Addons::SetCodex(a_id, a_model, a_image, a_width, a_height, a_layers, a_layerCount, a_marks, a_count, a_fonts, a_fontCount,
+                    a_color & 0xFFFFFF, a_relevant);
             }
 
             bool RemoveBookCodex(const char* a_id) override
             {
-                engine::BookNotes::RemoveCodex(a_id ? a_id : "");
+                engine::Addons::RemoveCodex(a_id);
                 return true;
             }
 
             void AddListener(DBF_API::Listener a_listener, void* a_user) override { engine::Events::AddListener(a_listener, a_user); }
             void RemoveListener(DBF_API::Listener a_listener, void* a_user) override { engine::Events::RemoveListener(a_listener, a_user); }
+
+            // --- version 8: book menu add-ons ----------------------------------------------------------
+            bool RegisterAddon(DBF_API::IBookAddon* a_addon) override
+            {
+                if (!a_addon) {
+                    return false;
+                }
+                std::scoped_lock lock(g_addonLock);
+                for (const auto& known : g_publicAddons) {
+                    if (known->Wrapped() == a_addon) {
+                        return true;
+                    }
+                }
+                g_publicAddons.push_back(std::make_unique<PublicAddon>(a_addon));
+                engine::Addons::Register(g_publicAddons.back().get());
+                logger::info("API: a book menu add-on registered");
+                return true;
+            }
+
+            bool IsNoteOpen() const override { return engine::BookSession::Get().IsNoteOpen(); }
+
+            std::uint32_t GetEditKey() const override { return Settings::Get().editKey; }
+
+            std::int32_t SlotForSide(std::int32_t a_side) const override
+            {
+                const auto slot = engine::BookSession::Get().SlotForSide(a_side);
+                return slot ? static_cast<std::int32_t>(*slot) : -1;
+            }
+
+            void RefreshSlots() override
+            {
+                if (auto* movie = engine::Flash::BookMovie()) {
+                    engine::Flash::RefreshSlots(movie);
+                }
+            }
+
+            bool ShowSlotPicture(std::int32_t a_slot, const char* a_image, float a_width, float a_height, const DBF_API::PictureLayer* a_layers,
+                std::int32_t a_layerCount, const DBF_API::PageMark2* a_marks, std::int32_t a_count, const char* const* a_fonts,
+                std::int32_t a_fontCount, std::uint32_t a_color, bool a_backdrop) override
+            {
+                auto* movie = engine::Flash::BookMovie();
+                if (!movie || a_slot < 0 || !a_image || !*a_image) {
+                    return false;
+                }
+                return engine::Flash::ShowPicture(movie, static_cast<std::size_t>(a_slot), PictureWithLayers(a_image, a_layers, a_layerCount), a_width,
+                    a_height, PictureMarks2(a_marks, a_count, a_fontCount), PictureFonts(a_fonts, a_fontCount), a_color, a_backdrop);
+            }
+
+            void HideSlotPicture(std::int32_t a_slot) override
+            {
+                if (auto* movie = engine::Flash::BookMovie()) {
+                    engine::Flash::HidePicture(movie, a_slot);
+                }
+            }
+
+            bool BeginSlotEdit(std::int32_t a_slot, std::size_t a_caret, std::size_t a_length) override
+            {
+                auto* movie = engine::Flash::BookMovie();
+                return movie && a_slot >= 0 && engine::Flash::BeginEdit(movie, static_cast<std::size_t>(a_slot), a_caret, a_length);
+            }
+
+            std::size_t EndSlotEdit(char* a_html, std::size_t a_size, std::size_t* a_caret) override
+            {
+                auto*      movie = engine::Flash::BookMovie();
+                const auto page = movie ? engine::Flash::EndEdit(movie) : std::nullopt;
+                if (!page) {
+                    return 0;
+                }
+                if (a_caret) {
+                    *a_caret = page->caret;
+                }
+                return CopyOut(core::ToUtf8(page->html), a_html, a_size);
+            }
+
+            void SetEditFocus(bool a_focus) override
+            {
+                if (auto* movie = engine::Flash::BookMovie()) {
+                    engine::Flash::SetFocus(movie, a_focus);
+                }
+            }
+
+            std::size_t FitOnPage(const char* a_html) override
+            {
+                auto* movie = engine::Flash::BookMovie();
+                if (!movie) {
+                    return 0;
+                }
+                const auto doc = FromHtml(a_html);
+                return engine::Flash::MakeMeasurer(movie, engine::BookSession::Get().PageExportOptions())(doc, 0, doc.Size());
+            }
+
+            std::size_t TakeLegacyNotePins(std::uint32_t* a_pairs, std::size_t a_maxPairs) override
+            {
+                if (!a_pairs) {
+                    return engine::Storage::LegacyNotePinCount();  // asking how many: nothing taken
+                }
+                const auto pins = engine::Storage::TakeLegacyNotePins();
+                for (std::size_t i = 0; a_pairs && i < pins.size() && i < a_maxPairs; ++i) {
+                    a_pairs[2 * i] = pins[i].first;
+                    a_pairs[2 * i + 1] = pins[i].second;
+                }
+                return pins.size();
+            }
+
+            std::size_t PageHtml(const char* a_html, char16_t* a_out, std::size_t a_size) override
+            {
+                const auto doc = FromHtml(a_html);
+                const auto html = core::ExportHtml(doc, 0, doc.Size(), engine::BookSession::Get().PageExportOptions());
+                if (a_out && a_size > 0) {
+                    const auto n = (std::min)(html.size(), a_size - 1);
+                    std::copy_n(html.data(), n, a_out);
+                    a_out[n] = u'\0';
+                }
+                return html.size() + 1;
+            }
         };
 
         Framework g_framework;
@@ -451,112 +593,6 @@ namespace api
             }
             Answer(*static_cast<DBF_API::Request*>(a_msg->data), a_msg->sender ? a_msg->sender : "?");
         }
-    }
-
-    namespace
-    {
-        // bDebug test puzzle, playable on a book titled "Puzzle Test" (SKSE Menu Framework > Create a
-        // book): what the Transcription Framework will do, through the public API only.
-        constexpr std::string_view kTestAnswer = "LET PROTECTIVE BARRIER NOW RESTORE";
-
-        std::string TestPage(bool a_solved)
-        {
-            // blanks need a little letter spacing (or they run together into one line) and wider
-            // gaps between words, so every letter and word can be counted
-            std::string blanks;
-            for (const char c : kTestAnswer) {
-                blanks += c == ' ' ? std::string("  ") : std::string(1, a_solved ? c : '_');
-            }
-            return std::format(
-                "<p align='center'><font face='$MageScriptFont' size='22'>{}</font></p><p> </p>"
-                "<p align='center'><font face='$HandwrittenFont' size='22' letterspacing='4'>{}</font></p>",
-                kTestAnswer, blanks);
-        }
-
-        // the letter each blank stands for (blanks are numbered in reading order, spaces skipped)
-        std::string TestLetters()
-        {
-            std::string letters;
-            for (const char c : kTestAnswer) {
-                if (c != ' ') {
-                    letters += c;
-                }
-            }
-            return letters;
-        }
-
-        void TestPuzzle(DBF_API::IFramework1* a_dbf, DBF_API::Event a_event, std::uint32_t a_book)
-        {
-            const auto* book = RE::TESForm::LookupByID<RE::TESObjectBOOK>(a_book);
-            if (!book || std::string_view(book->GetName() ? book->GetName() : "") != "Puzzle Test") {
-                return;
-            }
-            const std::string letters = TestLetters();
-            switch (a_event) {
-            case DBF_API::Event::kBookOpened:
-                if (a_dbf->GetPlainText(a_book, nullptr, 0) > 2) {
-                    logger::info("Test puzzle: already solved, the transcription is shown");
-                    break;
-                }
-                a_dbf->BeginFill(a_book, TestPage(false).c_str(), "$HandwrittenFont");
-                a_dbf->RevealFill(0, 'L');  // as if L were mastered
-                logger::info("Test puzzle started ({} blanks)", a_dbf->GetFillSlotCount());
-                break;
-            case DBF_API::Event::kFillEnter:
-                {
-                    std::int32_t  slots[128];
-                    std::uint32_t typed[128];
-                    const auto    count = std::min(a_dbf->GetFillTyped(slots, typed, 128), 128);
-                    bool          right[128];
-                    for (std::int32_t i = 0; i < count; ++i) {
-                        right[i] = slots[i] < static_cast<std::int32_t>(letters.size()) && static_cast<std::uint32_t>(letters[slots[i]]) == typed[i];
-                    }
-                    a_dbf->JudgeFill(right, count);
-                    if (count == 1) {  // a probe: show where that letter is
-                        std::vector<std::int32_t>  hintSlots;
-                        std::vector<std::uint32_t> hintLetters;
-                        for (std::size_t i = 0; i < letters.size(); ++i) {
-                            if (static_cast<std::uint32_t>(letters[i]) == typed[0]) {
-                                hintSlots.push_back(static_cast<std::int32_t>(i));
-                                hintLetters.push_back(typed[0]);
-                            }
-                        }
-                        a_dbf->ShowFillHints(hintSlots.data(), hintLetters.data(), static_cast<std::int32_t>(hintSlots.size()));
-                    }
-                    logger::info("Test puzzle: Enter with {} letters (one Enter = one attempt)", count);
-                    break;
-                }
-            case DBF_API::Event::kFillDone:
-                a_dbf->FinishFill(TestPage(true).c_str());
-                logger::info("Test puzzle solved: the transcription stays in the book");
-                break;
-            default:
-                break;
-            }
-        }
-    }
-
-    void SelfTest()
-    {
-        // SKSE never delivers a plugin's messages to itself, so answer the request directly; other
-        // plugins reach Answer() through SKSE messaging (OnMessage).
-        DBF_API::Request request;
-        if (!Answer(request, "self-test") || !request.api) {
-            logger::error("API self-test: no API");
-            return;
-        }
-        logger::info("API self-test: got version {}", request.api->Version());
-        request.api->AddListener(
-            [](DBF_API::Event a_event, std::uint32_t a_book, void* a_api) {
-                auto* dbf = static_cast<DBF_API::IFramework1*>(a_api);
-                if (a_event != DBF_API::Event::kFillEnter) {
-                    logger::info("API self-test: event {} book {:08X} (text {} bytes, edited={}, can write={}, page {}/{})",
-                        static_cast<int>(a_event), a_book, dbf->GetText(a_book, nullptr, 0), dbf->IsEdited(a_book), dbf->CanWrite(a_book),
-                        dbf->GetPage(), dbf->GetPageCount());
-                }
-                TestPuzzle(dbf, a_event, a_book);
-            },
-            request.api);
     }
 
     void Register()
