@@ -90,3 +90,13 @@ TEST(Bookmarks_SaveRoundTrip)
     CHECK(!DecodeBookmarks(std::span(bytes).first(bytes.size() - 1), kBookmarksVersion));
     CHECK(!DecodeBookmarks(bytes, 99));
 }
+
+TEST(CreatedBooks_SaveRoundTrip)
+{
+    const std::vector<CreatedBook> books = { { 0xFF000801, 0x0009F267, u"Journal of K\u00e1ra" }, { 0xFF000802, 0, u"" } };
+    const auto                     bytes = EncodeCreatedBooks(books);
+    const auto                     back = DecodeCreatedBooks(bytes, kCreatedBooksVersion);
+    CHECK(back.has_value());
+    CHECK(*back == books);
+    CHECK(!DecodeCreatedBooks(std::span(bytes).first(bytes.size() - 2), kCreatedBooksVersion));
+}

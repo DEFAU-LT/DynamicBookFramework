@@ -11,6 +11,10 @@ namespace engine::Books
 {
     [[nodiscard]] bool IsBook(RE::FormID a_book);
 
+    // Main thread. A new book looking like a_template (a book form), titled a_title, empty, owned by
+    // the save. 0 if a_template is not a book or the game could not make the form.
+    RE::FormID CreateBook(RE::FormID a_template, std::string_view a_title);
+
     // The text the book came with (its description in the plugin).
     [[nodiscard]] std::optional<core::RichText> Original(RE::FormID a_book);
     // What the book says now: the player's / a mod's version, else the original.

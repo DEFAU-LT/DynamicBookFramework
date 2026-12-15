@@ -23,6 +23,9 @@ class BookMenu extends MovieClip
 	static var INK_CROSS: String = "dbf:cross";  // crossed out (rough lines)
 	static var INK_BLACK: String = "dbf:black";  // blacked out (ink bars)
 	static var INK_COLOR: Number = 0x1E1712;
+	static var BLACKOUT_COLOR: Number = 0x2B1F17;  // a warm iron-gall brown, not black
+	static var BLACKOUT_ALPHA: Number = 0.85;      // how much of the paper the ink hides
+	static var BLACKOUT_SIZE: Number = 0.8;        // letter height / line box height
 
 	static var BookMenuInstance: Object;
 
@@ -115,8 +118,10 @@ class BookMenu extends MovieClip
 		if (api == undefined)
 			return false;
 		var bValidTurn: Boolean = api.TurnPage(aiDelta);
-		if (bValidTurn)
+		if (bValidTurn) {
+			HidePicture(-1, false);  // pictures belong to the spread they were shown on
 			RefreshSlots();
+		}
 		return bValidTurn;
 	}
 
@@ -129,10 +134,14 @@ class BookMenu extends MovieClip
 		}
 	}
 
+	// Like the game's own: a page with nothing on it shows nothing (no empty clip drawn into the page
+	// image; with one, some tome models showed a black right page). A picture counts as something.
 	function ShowPageAtOffset(aiPageOffset: Number): Void
 	{
-		for (var i: Number = 0; i < Slots.length; i++)
-			Slots[i]._visible = (i == aiPageOffset);
+		for (var i: Number = 0; i < Slots.length; i++) {
+			var mc: MovieClip = Slots[i];
+			mc._visible = (i == aiPageOffset);
+		}
 	}
 
 	/* ---------------------------------------------------------------- called from C++ */
@@ -229,6 +238,86 @@ class BookMenu extends MovieClip
 		var tf: TextField = Slots[iEditSlot].PageTextField;
 		iAnchor = 0;
 		Selection.setSelection(0, RealLength(tf));
+	}
+
+	/* ---------------------------------------------------------------- mouse */
+
+	// A point on a page (afU, afV: 0..1 across slot aiSlot's text field, as the game maps the field
+	// onto the page) -> the caret position nearest to it in that slot's text, in Flash characters.
+	// abLog: write the coordinates to the log (calibration).
+	// abChar: the character under the point instead (no rounding to the nearer side of it).
+	function CharAtPoint(aiSlot: Number, afU: Number, afV: Number, abLog: Boolean, abChar: Boolean): Number
+	{
+		var mc: MovieClip = Slots[aiSlot];
+		if (mc == undefined)
+			return -1;
+		var tf: TextField = mc.PageTextField;
+		var lx: Number = afU * tf._width;
+		var ly: Number = afV * iMaxPageHeight;  // the page's height (the field's own)
+		var iCaret: Number = abChar ? tf.getCharIndexAtPoint(lx, ly) : NearestCaret(tf, lx, ly, aiSlot == iEditSlot ? RealLength(tf) : tf.length);
+		if (iCaret == undefined)
+			iCaret = -1;
+		if (abLog)
+			Log("mouse: slot " + aiSlot + " field (" + afU + ", " + afV + ") size (" + tf._width + ", " + tf._height + ") -> point (" + lx + ", " + ly + ") caret " + iCaret);
+		return iCaret;
+	}
+
+	function NearestCaret(tf: TextField, lx: Number, ly: Number, aiLength: Number): Number
+	{
+		if (aiLength <= 0 || ly < 0)
+			return 0;
+		var iLine: Number = tf.getLineIndexAtPoint(lx, ly);
+		if (iLine == undefined || iLine < 0)
+			return aiLength;  // below the last line
+		var iStart: Number = tf.getLineOffset(iLine);
+		var iEnd: Number = Math.min(LineEnd(tf, iLine), aiLength);
+		var iChar: Number = tf.getCharIndexAtPoint(lx, ly);
+		if (iChar == undefined || iChar < 0) {
+			// left or right of the line's text
+			var first: Object = tf.getCharBoundaries(iStart);
+			return (first != undefined && lx < first.x) ? iStart : iEnd;
+		}
+		var b: Object = tf.getCharBoundaries(iChar);
+		if (b != undefined && lx > b.x + b.width / 2)
+			iChar++;
+		return Math.max(iStart, Math.min(iChar, iEnd));
+	}
+
+	// mouse drag in the edit field: selection from aiAnchor to aiCaret (the caret ends at aiCaret)
+	function SelectRange(aiAnchor: Number, aiCaret: Number): Void
+	{
+		if (iEditSlot < 0)
+			return;
+		var iLen: Number = RealLength(Slots[iEditSlot].PageTextField);
+		iAnchor = Math.min(aiAnchor, iLen);
+		Selection.setSelection(iAnchor, Math.min(aiCaret, iLen));
+	}
+
+	// double-click in the edit field: selects the word at aiAt
+	function SelectWord(aiAt: Number): Void
+	{
+		if (iEditSlot < 0)
+			return;
+		var tf: TextField = Slots[iEditSlot].PageTextField;
+		var strText: String = tf.text;
+		var iLen: Number = RealLength(tf);
+		var iBegin: Number = Math.min(aiAt, iLen);
+		var iEnd: Number = iBegin;
+		if (iBegin < iLen && !IsWordChar(strText.charCodeAt(iBegin)) && iBegin > 0 && IsWordChar(strText.charCodeAt(iBegin - 1)))
+			iBegin--;  // just after a word: that word
+		while (iBegin > 0 && IsWordChar(strText.charCodeAt(iBegin - 1)))
+			iBegin--;
+		while (iEnd < iLen && IsWordChar(strText.charCodeAt(iEnd)))
+			iEnd++;
+		iAnchor = iBegin;
+		Selection.setSelection(iBegin, iEnd);
+	}
+
+	function IsWordChar(aiCode: Number): Boolean
+	{
+		if (aiCode == undefined || isNaN(aiCode))
+			return false;
+		return aiCode > 32 && aiCode != 13 && aiCode != 10 && " .,;:!?\"()[]{}".indexOf(String.fromCharCode(aiCode)) < 0;
 	}
 
 	function EndEdit(): Array
@@ -572,18 +661,7 @@ class BookMenu extends MovieClip
 		var x: Number;
 		var n: Number = aiFrom * 7;
 		if (abBlack) {
-			// a solid, slightly uneven ink bar
-			ink.lineStyle();
-			ink.beginFill(BookMenu.INK_COLOR, 92);
-			ink.moveTo(x0 - 1, top + h * 0.14 + Jitter(n) * h * 0.08);
-			for (x = x0 + step; x < x1; x += step)
-				ink.lineTo(x, top + h * 0.14 + Jitter(++n) * h * 0.1);
-			ink.lineTo(x1 + 1, top + h * 0.14 + Jitter(++n) * h * 0.08);
-			ink.lineTo(x1 + 1 + Jitter(++n) * 2, top + h * 0.9 + Jitter(++n) * h * 0.08);
-			for (x = x1 - step; x > x0; x -= step)
-				ink.lineTo(x, top + h * 0.9 + Jitter(++n) * h * 0.1);
-			ink.lineTo(x0 - 1, top + h * 0.9 + Jitter(++n) * h * 0.08);
-			ink.endFill();
+			DrawBlackOut(ink, x0, x1, top, h, n);
 		} else {
 			// two rough strokes through the words
 			var thickness: Number = Math.max(3, h * 0.14);
@@ -596,6 +674,148 @@ class BookMenu extends MovieClip
 				ink.lineTo(x1 + 2, y + Jitter(++n) * h * 0.08);
 			}
 		}
+	}
+
+	// Scribbled out by hand: a dense dark core that swells and pinches along the words, tight
+	// back-and-forth pen strokes over it (two passes, uneven darkness), angular ink blots on the edges,
+	// hairline wisps curling out, three flicks trailing off the end and a short lead-in at the start.
+	// Everything comes from aiSeed, so a redraw looks identical.
+	function DrawBlackOut(ink: MovieClip, x0: Number, x1: Number, top: Number, h: Number, aiSeed: Number): Void
+	{
+		var n: Number = aiSeed;
+		var mid: Number = top + h * 0.55;
+		h *= BookMenu.BLACKOUT_SIZE;  // the line box is taller than the letters
+		var L: Number = Math.max(1, x1 - x0);
+		var slope: Number = Jitter(n + 1) * h * 0.3;
+		var xs: Number = x0 - h * (0.12 + 0.15 * (Jitter(n + 2) + 0.5));
+		var xe: Number = x1 + h * (0.15 + 0.25 * (Jitter(n + 3) + 0.5));
+		var x: Number;
+		var k: Number = 0;
+
+		// 1. dense core
+		var st: Number = h * 0.16;
+		ink.lineStyle();
+		ink.beginFill(BookMenu.BLACKOUT_COLOR, Fade(88));
+		x = xs;
+		ink.moveTo(x, InkCentre(n, x, x0, L, mid, slope, h));
+		while (x < xe) {
+			x += st;
+			k++;
+			ink.lineTo(x, InkCentre(n, x, x0, L, mid, slope, h) - InkHalf(n, x, x0, xs, xe, h) * (0.72 + Jitter(n + 300 + k) * 0.25));
+		}
+		x = xe;
+		ink.lineTo(x, InkCentre(n, x, x0, L, mid, slope, h));
+		while (x > xs) {
+			x -= st;
+			k++;
+			ink.lineTo(x, InkCentre(n, x, x0, L, mid, slope, h) + InkHalf(n, x, x0, xs, xe, h) * (0.72 + Jitter(n + 300 + k) * 0.25));
+		}
+		ink.endFill();
+
+		// 2. tight back-and-forth pen strokes (two passes)
+		for (var p: Number = 0; p < 2; p++) {
+			x = xs + h * 0.05 * p;
+			var up: Boolean = (p == 0);
+			k = 0;
+			var amp: Number = 1.0 - p * 0.12;
+			var px: Number = x;
+			var py: Number = InkCentre(n, x, x0, L, mid, slope, h) + (up ? -1 : 1) * InkHalf(n, x, x0, xs, xe, h) * amp;
+			ink.lineStyle(h * 0.12, BookMenu.BLACKOUT_COLOR, Fade(90));
+			ink.moveTo(px, py);
+			while (x < xe) {
+				k++;
+				x = Math.min(xe, x + h * (0.11 + 0.07 * (Jitter(n + 500 + p * 97 + k) + 0.5)));
+				up = !up;
+				if (k % 5 == 0) {
+					ink.lineStyle(h * (0.09 + 0.07 * (Jitter(n + 650 + k) + 0.5)), BookMenu.BLACKOUT_COLOR, Fade(72 + (Jitter(n + 600 + p * 31 + k) + 0.5) * 26));
+					ink.moveTo(px, py);
+				}
+				var r: Number = InkHalf(n, x, x0, xs, xe, h) * amp * (0.88 + Jitter(n + 700 + p * 53 + k) * 0.45);
+				px = x + Jitter(n + 750 + k) * h * 0.06;
+				py = InkCentre(n, x, x0, L, mid, slope, h) + (up ? -r : r);
+				ink.lineTo(px, py);
+			}
+		}
+
+		// 3. blots on the edges
+		var nb: Number = Math.floor(L / (h * 0.9)) + 2;
+		for (var b: Number = 0; b < nb; b++) {
+			var bx: Number = xs + (Jitter(n + 800 + b) + 0.5) * (xe - xs);
+			var side: Number = Jitter(n + 820 + b) < 0 ? -1 : 1;
+			var by: Number = InkCentre(n, bx, x0, L, mid, slope, h) + side * InkHalf(n, bx, x0, xs, xe, h) * (0.85 + (Jitter(n + 840 + b) + 0.5) * 0.35);
+			var R: Number = h * (0.07 + 0.16 * (Jitter(n + 860 + b) + 0.5));
+			ink.lineStyle();
+			ink.beginFill(BookMenu.BLACKOUT_COLOR, Fade(85));
+			for (var q: Number = 0; q <= 7; q++) {
+				var ang: Number = q / 7 * 2 * Math.PI;
+				var rr: Number = R * (0.6 + (Jitter(n + 900 + b * 11 + (q % 7)) + 0.5) * 0.8);
+				if (q == 0)
+					ink.moveTo(bx + Math.cos(ang) * rr * 1.3, by + Math.sin(ang) * rr);
+				else
+					ink.lineTo(bx + Math.cos(ang) * rr * 1.3, by + Math.sin(ang) * rr);
+			}
+			ink.endFill();
+		}
+
+		// 4. hairline wisps out of the edges
+		var nw: Number = 2 + Math.floor((Jitter(n + 1000) + 0.5) * 3);
+		for (var w: Number = 0; w < nw; w++) {
+			var wx: Number = xs + (Jitter(n + 1010 + w) + 0.5) * (xe - xs);
+			var ws: Number = Jitter(n + 1020 + w) < 0 ? -1 : 1;
+			var wy: Number = InkCentre(n, wx, x0, L, mid, slope, h) + ws * InkHalf(n, wx, x0, xs, xe, h) * 0.8;
+			var ln: Number = h * (0.25 + (Jitter(n + 1030 + w) + 0.5) * 0.45);
+			var dirx: Number = Jitter(n + 1040 + w) * 1.6;
+			ink.lineStyle(Math.max(1, h * (0.035 + 0.03 * (Jitter(n + 1050 + w) + 0.5))), BookMenu.BLACKOUT_COLOR, Fade(70));
+			ink.moveTo(wx, wy);
+			ink.curveTo(wx + dirx * ln * 0.5, wy + ws * ln * 0.9, wx + dirx * ln, wy + ws * ln * (0.6 + Jitter(n + 1060 + w) * 0.4));
+		}
+
+		// 5. flicks trailing off the end
+		var ey: Number = InkCentre(n, xe, x0, L, mid, slope, h);
+		var tl: Number = h * (0.5 + (Jitter(n + 1100) + 0.5) * 1.0);
+		var tdy: Number = Jitter(n + 1110) * h * 0.7;
+		for (var t: Number = 0; t < 3; t++) {
+			var sy: Number = ey + Jitter(n + 1120 + t) * h * 0.4;
+			ink.lineStyle(h * (0.10 - t * 0.03), BookMenu.BLACKOUT_COLOR, Fade(85 - t * 12));
+			ink.moveTo(xe - h * 0.3, sy);
+			ink.curveTo(xe + tl * 0.5, sy + tdy * 0.3, xe + tl * (1 - t * 0.25), sy + tdy);
+		}
+		// and a short lead-in at the start
+		var ly: Number = InkCentre(n, xs, x0, L, mid, slope, h) + Jitter(n + 1200) * h * 0.3;
+		ink.lineStyle(h * 0.06, BookMenu.BLACKOUT_COLOR, Fade(75));
+		ink.moveTo(xs + h * 0.3, ly);
+		ink.curveTo(xs - h * 0.15, ly + Jitter(n + 1210) * h * 0.3, xs - h * (0.2 + (Jitter(n + 1220) + 0.5) * 0.4), ly + Jitter(n + 1230) * h * 0.5);
+		ink.lineStyle();
+	}
+
+	// ink strength: see-through, so the paper shows and overlapping strokes build up unevenly
+	function Fade(aiAlpha: Number): Number
+	{
+		return aiAlpha * BookMenu.BLACKOUT_ALPHA;
+	}
+
+	// the smear's centre line: tilted a little and wandering
+	function InkCentre(n: Number, x: Number, x0: Number, L: Number, mid: Number, slope: Number, h: Number): Number
+	{
+		return mid + slope * (x - x0) / L + Noise(n + 100, (x - x0) / (h * 1.7)) * h * 0.32;
+	}
+
+	// the smear's half thickness: swells and pinches, tapers at both ends
+	function InkHalf(n: Number, x: Number, x0: Number, xs: Number, xe: Number, h: Number): Number
+	{
+		var w: Number = h * (0.40 + Noise(n + 200, (x - x0) / (h * 0.9)) * 0.38 + Noise(n + 250, (x - x0) / (h * 0.35)) * 0.10);
+		var t: Number = Math.max(0.12, Math.min(1, Math.min((x - xs) / (h * 0.45), (xe - x) / (h * 0.6))));
+		return w * Math.sqrt(t);
+	}
+
+	// smooth noise in [-0.5, 0.5]: Jitter values at whole steps, eased between them
+	function Noise(aiSeed: Number, t: Number): Number
+	{
+		var i: Number = Math.floor(t);
+		var f: Number = t - i;
+		f = f * f * (3 - 2 * f);
+		var a: Number = Jitter(aiSeed + i * 13.1);
+		return a + (Jitter(aiSeed + (i + 1) * 13.1) - a) * f;
 	}
 
 	// deterministic pseudo-random value in [-0.5, 0.5)
@@ -621,6 +841,184 @@ class BookMenu extends MovieClip
 				tf.setTextFormat(iCaret, iCaret + 1, BodyTextFormat);
 			tf.setNewTextFormat(BodyTextFormat);
 		}
+	}
+
+	/* ---------------------------------------------------------------- page pictures (API v3) */
+
+	// Shows an image (astrImage "img://...", afW x afH pixels) fitted into slot aiSlot's page, over its
+	// text, with letters in marked spots: astrMarks "x,y,w,h,code;..." in the image's pixels, written
+	// in astrFont / aiColor. abBackdrop: on a sheet of paper with a shadow (a note laid on the page).
+	function ShowPicture(aiSlot: Number, astrImage: String, afW: Number, afH: Number, astrMarks: String, astrFont: String,
+		aiColor: Number, abBackdrop: Boolean): Boolean
+	{
+		var mc: MovieClip = Slots[aiSlot];
+		if (mc == undefined || afW <= 0 || afH <= 0)
+			return false;
+		// a sheet slides in the first time; shown again (new letters), it just stays
+		var bSlideIn: Boolean = abBackdrop && !HasPicture(aiSlot);
+		HidePicture(aiSlot, false);
+		var page: TextField = mc.PageTextField;
+		var fPageW: Number = page._width;
+		var fPageH: Number = bNote ? Stage.visibleRect.height - 2 * BookMenu.NOTE_Y_OFFSET : iMaxPageHeight;
+		var fPad: Number = abBackdrop ? 10 : 0;
+		var s: Number = Math.min((fPageW - 2 * fPad) / afW, (fPageH - 2 * fPad) / afH);
+		var dw: Number = Math.floor(afW * s);
+		var dh: Number = Math.floor(afH * s);
+
+		var pic: MovieClip = mc.createEmptyMovieClip("Picture_mc", mc.getNextHighestDepth());
+		pic._x = page._x + (fPageW - dw) / 2;
+		pic._y = page._y + Math.max(0, (fPageH - dh) / 2);
+		if (abBackdrop) {
+			var bx: Number = -fPad;
+			var by: Number = -fPad;
+			var bw: Number = dw + 2 * fPad;
+			var bh: Number = dh + 2 * fPad;
+			pic.beginFill(0x000000, 22);  // shadow
+			pic.moveTo(bx + 5, by + 6);
+			pic.lineTo(bx + bw + 5, by + 6);
+			pic.lineTo(bx + bw + 5, by + bh + 6);
+			pic.lineTo(bx + 5, by + bh + 6);
+			pic.lineTo(bx + 5, by + 6);
+			pic.endFill();
+			pic.lineStyle(1, 0x8A7350, 70);
+			pic.beginFill(0xE9DDBF, 100);  // the sheet
+			pic.moveTo(bx, by);
+			pic.lineTo(bx + bw, by + 1);
+			pic.lineTo(bx + bw - 1, by + bh);
+			pic.lineTo(bx + 1, by + bh - 1);
+			pic.lineTo(bx, by);
+			pic.endFill();
+		}
+
+		// the image: a text field holding one <img> (the game loads img:// textures for text fields)
+		pic.createTextField("Image_tf", pic.getNextHighestDepth(), 0, 0, dw + 8, dh + 8);
+		var img: TextField = pic.Image_tf;
+		img.html = true;
+		img.multiline = false;
+		img.selectable = false;
+		// "base|layer@x,y,w,h|...": the base fills the picture, each layer goes into its rectangle (picture pixels)
+		var aImages: Array = astrImage.split("|");
+		img.htmlText = "<img src='" + aImages[0] + "' width='" + dw + "' height='" + dh + "'>";
+		var box: Object = img.getCharBoundaries(0);  // where the field put it (a gutter of a few pixels)
+		var ox: Number = box != undefined && box.x != undefined ? box.x : 2;
+		var oy: Number = box != undefined && box.y != undefined ? box.y : 2;
+		img._x = -ox;
+		img._y = -oy;
+		for (var j: Number = 1; j < aImages.length; j++) {
+			var aLayer: Array = aImages[j].split("@");
+			if (aLayer.length < 2)
+				continue;
+			var aRect: Array = aLayer[1].split(",");
+			var lw: Number = Math.floor(Number(aRect[2]) * s);
+			var lh: Number = Math.floor(Number(aRect[3]) * s);
+			pic.createTextField("Layer" + j, pic.getNextHighestDepth(), 0, 0, lw + 8, lh + 8);
+			var layer: TextField = pic["Layer" + j];
+			layer.html = true;
+			layer.multiline = false;
+			layer.selectable = false;
+			layer.htmlText = "<img src='" + aLayer[0] + "' width='" + lw + "' height='" + lh + "'>";
+			layer._x = Number(aRect[0]) * s - ox;
+			layer._y = Number(aRect[1]) * s - oy;
+		}
+
+		// marks: "x,y,w,h,letter[,font,colour];" - font: an index into astrFont ("a|b|..."), colour: decimal (-1: aiColor)
+		var aFonts: Array = astrFont.split("|");
+		var aMarks: Array = astrMarks.length > 0 ? astrMarks.split(";") : [];
+		var n: Number = 0;
+		for (var i: Number = 0; i < aMarks.length; i++) {
+			var a: Array = aMarks[i].split(",");
+			if (a.length < 5)
+				continue;
+			var strFont: String = a.length > 5 && aFonts[Number(a[5])] != undefined ? aFonts[Number(a[5])] : aFonts[0];
+			var iColor: Number = a.length > 6 && Number(a[6]) >= 0 ? Number(a[6]) : aiColor;
+			DrawMark(pic, "Mark" + n++, Number(a[0]) * s, Number(a[1]) * s, Number(a[2]) * s, Number(a[3]) * s, String.fromCharCode(Number(a[4])),
+				strFont, iColor);
+		}
+		Log("picture on slot " + aiSlot + ": " + dw + "x" + dh + " at " + Math.round(pic._x) + "," + Math.round(pic._y) + " (image offset " + ox + "," + oy +
+			"), " + n + " letters" + (bSlideIn ? ", sliding in" : ""));
+		pic.bShown = true;
+		if (bSlideIn)
+			Slide(pic, true);
+		return true;
+	}
+
+	// One letter centred in its spot (x, y, w, h: picture coordinates).
+	function DrawMark(pic: MovieClip, astrName: String, x: Number, y: Number, w: Number, h: Number, astrLetter: String, astrFont: String,
+		aiColor: Number): Void
+	{
+		var iSize: Number = Math.max(8, Math.round(h * 1.45));
+		pic.createTextField(astrName, pic.getNextHighestDepth(), 0, 0, w + 40, h * 3);
+		var tf: TextField = pic[astrName];
+		tf.embedFonts = true;
+		tf.html = true;
+		tf.multiline = false;
+		tf.selectable = false;
+		tf.autoSize = "left";
+		tf.htmlText = "<font face='" + astrFont + "' size='" + iSize + "' color='#" + Hex6(aiColor) + "'>" + astrLetter + "</font>";
+		var m: Object = tf.getLineMetrics(0);
+		var fAscent: Number = m != undefined ? m.ascent : iSize * 0.8;
+		// a capital's middle sits about a third of the size above the baseline
+		tf._x = x + w / 2 - tf.textWidth / 2 - 2;
+		tf._y = y + h / 2 - (2 + fAscent - iSize * 0.34);
+	}
+
+	function Hex6(aiColor: Number): String
+	{
+		var s: String = aiColor.toString(16);
+		while (s.length < 6)
+			s = "0" + s;
+		return s;
+	}
+
+	// abAnimate: a sheet slides away first (the codex key); otherwise it is gone at once.
+	function HidePicture(aiSlot: Number, abAnimate: Boolean): Void
+	{
+		for (var i: Number = 0; i < Slots.length; i++) {
+			if (aiSlot >= 0 && aiSlot != i)
+				continue;
+			var pic: MovieClip = Slots[i]["Picture_mc"];
+			if (pic == undefined)
+				continue;
+			pic.bShown = false;
+			if (abAnimate && pic.fRestY != undefined)
+				Slide(pic, false);
+			else
+				pic.removeMovieClip();
+		}
+	}
+
+	function HasPicture(aiSlot: Number): Boolean
+	{
+		var pic: MovieClip = Slots[aiSlot]["Picture_mc"];
+		var bShown: Boolean = pic != undefined && pic.bShown == true;
+		return bShown;
+	}
+
+	// A sheet laid down on the page (from a little below, turning slightly) or picked up again.
+	function Slide(pic: MovieClip, abIn: Boolean): Void
+	{
+		if (pic.fRestY == undefined) {
+			pic.fRestY = pic._y;
+			pic.fRestX = pic._x;
+		}
+		var iFrames: Number = 9;
+		var iFrame: Number = 0;
+		pic.onEnterFrame = function(): Void {
+			iFrame++;
+			var t: Number = Math.min(1, iFrame / iFrames);
+			var e: Number = 1 - (1 - t) * (1 - t);  // ease out
+			var k: Number = abIn ? 1 - e : e;       // 1: away, 0: resting
+			this._y = this.fRestY + 70 * k;
+			this._x = this.fRestX + 12 * k;
+			this._rotation = 5 * k;
+			this._alpha = 100 * (1 - k);
+			if (t >= 1) {
+				delete this.onEnterFrame;
+				if (!abIn)
+					this.removeMovieClip();
+			}
+		};
+		pic.onEnterFrame();
 	}
 
 	/* ---------------------------------------------------------------- helpers */

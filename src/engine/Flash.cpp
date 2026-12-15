@@ -1,5 +1,12 @@
 #include "engine/Flash.h"
 
+// <windows.h> turns LoadImage into LoadImageW; the image loader's LoadImage is meant here.
+#ifdef LoadImage
+#    undef LoadImage
+#endif
+
+#include <set>
+
 #include "core/Html.h"
 #include "core/Utf.h"
 
@@ -84,6 +91,78 @@ namespace engine::Flash
     {
         RE::GFxValue result;
         Call(a_movie, "RefreshSlots", &result, nullptr, 0);
+    }
+
+    // The game shows an <img src='img://...'> only if the image was registered with its image loader,
+    // which BookMenu::PreloadImagesFromText (AE 51055, called by SendBookText) does for the images in
+    // a book's own text, for as long as the book is open. A picture we add later: the same call with
+    // just its tag, every time (cheap; the menu frees them on close). Only PNG is registered under
+    // its path (LoadPNG); a DDS goes in under its texture's own name, which the img:// path misses.
+    void PreloadImage(const std::string& a_src)
+    {
+        auto* ui = RE::UI::GetSingleton();
+        if (!ui) {
+            return;
+        }
+        const auto menu = ui->GetMenu<RE::BookMenu>();
+        if (!menu || !REL::Module::IsAE()) {
+            return;  // SE: the address is not known here yet
+        }
+        // registers the image with the game's image loader under the path the page asks for
+        // (BookMenu::PreloadImagesFromText, AE 51055; docs/Design.md 10j)
+        std::string tag = "<img src='" + a_src + "'>";  // the function edits the text (quotes)
+        using func_t = void(RE::BookMenu*, char*, std::uint32_t);
+        static REL::Relocation<func_t> preload{ REL::ID(51055) };
+        preload(menu.get(), tag.data(), static_cast<std::uint32_t>(tag.size()));
+        auto* manager = RE::BSScaleformManager::GetSingleton();
+        auto* loader = manager ? manager->imageLoader.get() : nullptr;
+        if (auto* found = loader ? loader->LoadImage(a_src.c_str()) : nullptr) {
+            found->Release();
+        } else {
+            logger::warn("Image {}: not found by the game's image loader (missing file?)", a_src);
+        }
+    }
+
+    bool ShowPicture(RE::GFxMovieView* a_movie, std::size_t a_slot, const std::string& a_image, float a_width, float a_height,
+        const std::string& a_marks, const std::string& a_font, std::uint32_t a_color, bool a_backdrop)
+    {
+        // "base|layer@x,y,w,h|...": every image registered with the loader (book.swf draws the layers)
+        for (std::size_t start = 0; start <= a_image.size();) {
+            const auto end = std::min(a_image.find('|', start), a_image.size());
+            const auto part = a_image.substr(start, end - start);
+            if (const auto at = part.find('@'); !part.empty()) {
+                PreloadImage(part.substr(0, at));
+            }
+            start = end + 1;
+        }
+        RE::GFxValue args[8];
+        args[0].SetNumber(static_cast<double>(a_slot));
+        args[1].SetString(a_image.c_str());  // unmanaged is fine: Invoke is synchronous
+        args[2].SetNumber(a_width);
+        args[3].SetNumber(a_height);
+        args[4].SetString(a_marks.c_str());
+        args[5].SetString(a_font.c_str());
+        args[6].SetNumber(static_cast<double>(a_color));
+        args[7].SetBoolean(a_backdrop);
+        RE::GFxValue result;
+        return Call(a_movie, "ShowPicture", &result, args, 8) && result.IsBool() && result.GetBool();
+    }
+
+    bool HidePicture(RE::GFxMovieView* a_movie, int a_slot)
+    {
+        RE::GFxValue args[2];
+        args[0].SetNumber(a_slot);
+        args[1].SetBoolean(true);  // a sheet slides away
+        RE::GFxValue result;
+        return Call(a_movie, "HidePicture", &result, args, 2);
+    }
+
+    bool HasPicture(RE::GFxMovieView* a_movie, std::size_t a_slot)
+    {
+        RE::GFxValue arg;
+        arg.SetNumber(static_cast<double>(a_slot));
+        RE::GFxValue result;
+        return Call(a_movie, "HasPicture", &result, &arg, 1) && result.IsBool() && result.GetBool();
     }
 
     bool BeginEdit(RE::GFxMovieView* a_movie, std::size_t a_slot, std::size_t a_caretChars, std::size_t a_pageChars)
@@ -209,5 +288,35 @@ namespace engine::Flash
         if (a_movie) {
             a_movie->HandleEvent(RE::GFxCharEvent(RE::GFxEvent::EventType::kCharEvent, a_char));
         }
+    }
+
+    std::optional<std::size_t> CharAtPoint(RE::GFxMovieView* a_movie, std::size_t a_slot, float a_u, float a_v, bool a_log, bool a_charUnder)
+    {
+        RE::GFxValue args[5];
+        args[0].SetNumber(static_cast<double>(a_slot));
+        args[1].SetNumber(a_u);
+        args[2].SetNumber(a_v);
+        args[3].SetBoolean(a_log);
+        args[4].SetBoolean(a_charUnder);
+        RE::GFxValue result;
+        if (!Call(a_movie, "CharAtPoint", &result, args, 5) || !result.IsNumber() || result.GetNumber() < 0) {
+            return std::nullopt;
+        }
+        return static_cast<std::size_t>(result.GetNumber());
+    }
+
+    void SelectRange(RE::GFxMovieView* a_movie, std::size_t a_anchor, std::size_t a_caret)
+    {
+        RE::GFxValue args[2];
+        args[0].SetNumber(static_cast<double>(a_anchor));
+        args[1].SetNumber(static_cast<double>(a_caret));
+        Call(a_movie, "SelectRange", nullptr, args, 2);
+    }
+
+    void SelectWord(RE::GFxMovieView* a_movie, std::size_t a_at)
+    {
+        RE::GFxValue arg;
+        arg.SetNumber(static_cast<double>(a_at));
+        Call(a_movie, "SelectWord", nullptr, &arg, 1);
     }
 }

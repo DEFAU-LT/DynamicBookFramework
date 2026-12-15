@@ -1,6 +1,11 @@
 #pragma once
 // stand-in for RE/Skyrim.h (CommonLibSSE-NG v20): only what the plugin uses, same signatures.
 #include <array>
+#include <functional>
+#include <map>
+#include <vector>
+#include <cstring>
+#include <memory>
 #include <cstdint>
 #include <string_view>
 
@@ -18,6 +23,7 @@ namespace RE
         BSFixedString(const T&) {}
         [[nodiscard]] const char* c_str() const;
         friend bool               operator==(const BSFixedString&, const BSFixedString&);
+        friend bool               operator<(const BSFixedString&, const BSFixedString&);
     };
 
     template <class T>
@@ -154,6 +160,317 @@ namespace RE
         virtual void Call(Params& a_params) = 0;
     };
 
+
+    // ---------------------------------------------------------------- NetImmerse (BookScene)
+    struct NiPoint3
+    {
+        float x{ 0 }, y{ 0 }, z{ 0 };
+        NiPoint3() = default;
+        NiPoint3(float a_x, float a_y, float a_z) : x(a_x), y(a_y), z(a_z) {}
+    };
+    struct NiMatrix3
+    {
+        float entry[3][3];
+    };
+    class NiTransform
+    {
+    public:
+        NiPoint3  operator*(const NiPoint3& a_point) const;
+        NiMatrix3 rotate;
+        NiPoint3  translate;
+        float     scale;
+    };
+    class NiRTTI
+    {
+    public:
+        [[nodiscard]] const char* GetName() const;
+    };
+    template <class T>
+    class NiPointer
+    {
+    public:
+        NiPointer() = default;
+        template <class Y>
+        explicit NiPointer(Y* a_rhs);
+        void     reset();
+        T*       get() const;
+        T*       operator->() const;
+        explicit operator bool() const;
+        friend bool operator!=(const NiPointer&, std::nullptr_t);
+        friend bool operator!=(std::nullptr_t, const NiPointer&);
+        friend bool operator==(const NiPointer&, std::nullptr_t);
+    };
+    class NiNode;
+    class BSGeometry;
+    class BSTriShape;
+    class NiTexture
+    {
+    public:
+        virtual ~NiTexture() = default;
+        BSFixedString name;
+    };
+    class NiSourceTexture : public NiTexture
+    {
+    public:
+        void* rendererTexture;
+    };
+    template <class To, class From>
+    To netimmerse_cast(From* a_from);
+    void free(void* a_ptr);
+    class BSShaderManager
+    {
+    public:
+        static void GetTexture(const char* a_path, bool a_demand, NiPointer<NiTexture>& a_textureOut, bool a_isHeightMap);
+    };
+    struct NiUpdateData
+    {
+        float time{ 0 };
+    };
+    struct NiBound
+    {
+        NiPoint3 center;
+        float    radius;
+    };
+    class NiAlphaProperty
+    {
+    };
+    struct NiPoint2
+    {
+        float x{ 0 };
+        float y{ 0 };
+    };
+    class BSShaderMaterial
+    {
+    public:
+        enum class Type { kBase = 0, kEffect = 1, kLighting = 2 };
+        virtual ~BSShaderMaterial() = default;
+        virtual Type              GetType() const;
+        virtual BSShaderMaterial* Create();
+        virtual void              CopyMembers(BSShaderMaterial* a_other);
+        NiPoint2                  texCoordOffset[2];
+        NiPoint2                  texCoordScale[2];
+    };
+    class BSTextureSet
+    {
+    public:
+        struct Textures
+        {
+            enum Texture : std::uint32_t { kDiffuse = 0 };
+        };
+        using Texture = Textures::Texture;
+        virtual const char* GetTexturePath(Texture a_texture) = 0;
+    };
+    class BSLightingShaderMaterialBase : public BSShaderMaterial
+    {
+    public:
+        NiPointer<NiSourceTexture> diffuseTexture;
+        std::int32_t               diffuseRenderTargetSourceIndex;
+        NiPointer<BSTextureSet>    textureSet;
+    };
+    class BSEffectShaderMaterial : public BSShaderMaterial
+    {
+    public:
+        NiPointer<NiSourceTexture> sourceTexture;
+        BSFixedString              sourceTexturePath;
+    };
+    class BSShaderProperty
+    {
+    public:
+        BSShaderMaterial* GetBaseMaterial();
+        void              SetMaterial(BSShaderMaterial* a_material, bool a_unk1);
+        virtual NiSourceTexture* GetBaseTexture();
+    };
+    class GImageInfoBase
+    {
+    public:
+        void Release();
+    };
+    class BSScaleformImageLoader
+    {
+    public:
+        virtual GImageInfoBase* LoadImage(const char* a_url);
+        std::map<std::uint32_t, int> textures;
+    };
+    class BSScaleformManager
+    {
+    public:
+        static BSScaleformManager*     GetSingleton();
+        GPtr<BSScaleformImageLoader>   imageLoader;
+    };
+    class NiStringExtraData
+    {
+    public:
+        const char* value;
+    };
+    class NiAVObject
+    {
+    public:
+        template <class T>
+        T* GetExtraData(const BSFixedString& a_key) const;
+        virtual const NiRTTI* GetRTTI() const;
+        virtual NiNode*       AsNode();
+        virtual BSGeometry*   AsGeometry();
+        NiAVObject*           GetObjectByName(const BSFixedString& a_name);
+        virtual BSTriShape*   AsTriShape();
+        BSFixedString         name;
+        class NiTimeController* GetControllers() const;
+        void                  RemoveController(class NiTimeController* a_controller);
+        NiTransform           local;
+        NiTransform           world;
+        NiBound               worldBound;
+        void                  Update(NiUpdateData& a_data);
+        [[nodiscard]] bool    GetAppCulled() const;
+        void                  SetAppCulled(bool a_cull);
+        class NiObject*       Clone();
+    };
+    class NiNode : public NiAVObject
+    {
+    public:
+        std::vector<NiPointer<NiAVObject>>& GetChildren();
+        void                                AttachChild(NiAVObject* a_child, bool a_firstAvail = false);
+        void                                DetachChild(NiAVObject* a_child);
+    };
+    class NiObject : public NiAVObject
+    {
+    };
+    namespace BSResource
+    {
+        enum class ErrorCode { kNone = 0 };
+    }
+    namespace BSModelDB
+    {
+        struct DBTraits
+        {
+            struct ArgsType
+            {
+                std::uint32_t LODmult{ 0 };
+            };
+        };
+        BSResource::ErrorCode Demand(const char* a_modelPath, NiPointer<NiNode>& a_modelOut, const DBTraits::ArgsType& a_args);
+    }
+    namespace BSGraphics
+    {
+        struct RenderTargetData
+        {
+            void*                                 texture;
+            void*                                 textureCopy;
+            struct ID3D11RenderTargetViewStub*    RTV;
+        };
+        struct DeviceContextStub
+        {
+            virtual void ClearRenderTargetView(ID3D11RenderTargetViewStub* a_renderTargetView, const float a_colorRGBA[4]) = 0;
+        };
+        struct RendererData
+        {
+            void*              forwarder;
+            DeviceContextStub* context;
+            RenderTargetData   renderTargets[120];
+        };
+        class Renderer
+        {
+        public:
+            [[nodiscard]] static RendererData* GetRendererDataSingleton();
+        };
+        struct VertexDesc
+        {
+            std::uint64_t desc;
+        };
+        struct TriShape
+        {
+            std::uint8_t*  rawVertexData;
+            std::uint16_t* rawIndexData;
+        };
+    }
+    class NiTransform;
+    NiTransform operator*(const NiTransform&, const NiTransform&);
+    class NiSkinPartition
+    {
+    public:
+        class Partition
+        {
+        public:
+            BSGraphics::VertexDesc vertexDesc;
+            std::uint16_t*         bones;
+            std::uint16_t*         triList;
+            std::uint16_t          vertices, triangles, numBones, bonesPerVertex;
+            BSGraphics::TriShape*  buffData;
+        };
+        std::uint32_t numPartitions;
+        Partition*    partitions;
+        std::uint32_t vertexCount;
+    };
+    class NiSkinData
+    {
+    public:
+        const NiTransform&   GetBoneDataSkinToBone(std::uint32_t a_idx) const;
+        const std::uint32_t& GetBoneCount() const;
+    };
+    class NiSkinInstance
+    {
+    public:
+        NiPointer<NiSkinData>      skinData;
+        NiPointer<NiSkinPartition> skinPartition;
+        NiAVObject**               bones;
+    };
+    class BSGeometry : public NiAVObject
+    {
+    public:
+        struct GEOMETRY_RUNTIME_DATA
+        {
+            NiPointer<class NiAlphaProperty>  alphaProperty;
+            NiPointer<class BSShaderProperty> shaderProperty;
+            NiPointer<NiSkinInstance> skinInstance;
+            BSGraphics::TriShape*     rendererData;
+            BSGraphics::VertexDesc    vertexDesc;
+        };
+        GEOMETRY_RUNTIME_DATA& GetGeometryRuntimeData();
+    };
+    class BSTriShape : public BSGeometry
+    {
+    public:
+        struct TRISHAPE_RUNTIME_DATA
+        {
+            std::uint16_t triangleCount;
+            std::uint16_t vertexCount;
+        };
+        TRISHAPE_RUNTIME_DATA& GetTrishapeRuntimeData();
+    };
+    class NiFrustum
+    {
+    public:
+        float fLeft, fRight, fTop, fBottom, fNear, fFar;
+        bool  bOrtho;
+    };
+    class NiCamera : public NiAVObject
+    {
+    public:
+        struct RUNTIME_DATA2
+        {
+            NiFrustum viewFrustum;
+        };
+        RUNTIME_DATA2& GetRuntimeData2();
+        bool WindowPointToRay(std::int32_t a_x, std::int32_t a_y, NiPoint3& a_origin, NiPoint3& a_dir, float a_windowWidth, float a_windowHeight);
+        bool WorldPtToScreenPt3(const NiPoint3& a_point, float& a_xOut, float& a_yOut, float& a_zOut, float a_zeroTolerance);
+    };
+    class MenuCursor
+    {
+    public:
+        struct RUNTIME_DATA
+        {
+            float        cursorPosX, cursorPosY, safeZoneX, safeZoneY, screenWidthX, screenWidthY;
+            std::int32_t showCursorCount;
+        };
+        static MenuCursor* GetSingleton();
+        RUNTIME_DATA&      GetRuntimeData();
+        void               SetCursorVisibility(bool a_visible);
+    };
+    class UIRenderManager
+    {
+    public:
+        static UIRenderManager* GetSingleton();
+        NiPointer<NiCamera>     camera;
+    };
+
     // ---------------------------------------------------------------- forms / menus
     class BSString
     {
@@ -161,13 +478,56 @@ namespace RE
         [[nodiscard]] const char* c_str() const;
     };
 
+    namespace BSContainer
+    {
+        enum class ForEachResult { kContinue, kStop };
+    }
+
+    enum class FormType : std::uint8_t { None = 0, Book = 27, Container = 28, NPC = 43 };
+
     class TESForm
     {
     public:
-        [[nodiscard]] FormID GetFormID() const;
-        static TESForm*      LookupByID(FormID a_formID);
+        struct RecordFlags
+        {
+            enum RecordFlag : std::uint32_t { kDeleted = 1 << 5, kTemporary = 1 << 14 };
+        };
+        struct ChangeFlags
+        {
+            enum ChangeFlag : std::uint32_t { kFlags = 1 << 0 };
+        };
+        [[nodiscard]] FormID   GetFormID() const;
+        [[nodiscard]] FormType GetFormType() const;
+        [[nodiscard]] bool     IsDeleted() const;
+        virtual bool           AddChange(std::uint32_t a_changeFlags);
+        static TESForm*        LookupByID(FormID a_formID);
+        template <class T>
+        T*       As();
+        template <class T>
+        const T* As() const;
         template <class T>
         static T* LookupByID(FormID a_formID);
+        [[nodiscard]] class TESFile* GetFile(std::int32_t a_idx = -1) const;
+        std::uint32_t formFlags;
+    };
+
+    class BGSKeyword;
+    class BGSSoundDescriptorForm;
+    class TESObjectSTAT
+    {
+    public:
+        [[nodiscard]] const char* GetModel() const;
+    };
+    struct BOUND_DATA
+    {
+        std::int16_t v[6];
+    };
+
+    class TESBoundObject : public TESForm
+    {
+    public:
+        [[nodiscard]] const char* GetName() const;
+        BOUND_DATA                boundData;
     };
 
     class TESDescription
@@ -176,10 +536,119 @@ namespace RE
         void GetDescription(BSString& a_out, TESForm* a_parent, std::uint32_t a_fieldType = 'CSED');
     };
 
-    class TESObjectBOOK : public TESForm, public TESDescription
+    struct OBJ_BOOK
+    {
+        enum class Flag { kNone = 0, kTeachesSpell = 1 << 2 };
+        enum class Type { kBookTome = 0 };
+        Flag flags;
+        Type type;
+    };
+
+    class TESFile
     {
     public:
-        [[nodiscard]] const char* GetName() const;
+        [[nodiscard]] std::string_view GetFilename() const noexcept;
+    };
+
+    class TESObjectBOOK : public TESBoundObject, public TESDescription
+    {
+    public:
+        static constexpr auto FORMTYPE = FormType::Book;
+        void                  SetFullName(const char* a_name);
+        [[nodiscard]] const char* GetFullName() const;
+        [[nodiscard]] virtual const char* GetModel() const;
+        [[nodiscard]] bool TeachesSpell() const;
+        [[nodiscard]] bool IsNoteScroll() const;
+        virtual void              SetModel(const char* a_model);
+        [[nodiscard]] virtual bool HasKeyword(const BGSKeyword* a_keyword) const;
+        bool                      AddKeyword(BGSKeyword* a_keyword);
+        void                      ForEachKeyword(const std::function<BSContainer::ForEachResult(BGSKeyword*)>& a_callback) const;
+        OBJ_BOOK                  data;
+        TESObjectSTAT*            inventoryModel;
+        TESDescription            itemCardDescription;
+        BGSSoundDescriptorForm*   pickupSound;
+        BGSSoundDescriptorForm*   putdownSound;
+        float                     weight;
+        std::int32_t              value;
+    };
+
+    class IFormFactory
+    {
+    public:
+        template <class T>
+        static T* Create();
+    };
+
+    class ExtraDataList;
+    class InventoryEntryData
+    {
+    public:
+        std::int32_t countDelta;
+    };
+    class TESObjectREFR : public TESForm
+    {
+    public:
+        using InventoryItemMap = std::map<TESBoundObject*, std::pair<std::int32_t, std::unique_ptr<InventoryEntryData>>>;
+        [[nodiscard]] TESBoundObject* GetBaseObject();
+        [[nodiscard]] const TESBoundObject* GetBaseObject() const;
+        [[nodiscard]] bool                  IsDisabled() const;
+        void                                Disable();
+        void                                Enable(bool a_resetInventory);
+        virtual void AddObjectToContainer(TESBoundObject* a_object, ExtraDataList* a_extraList, std::int32_t a_count, TESObjectREFR* a_fromRefr);
+        [[nodiscard]] InventoryItemMap GetInventory(std::function<bool(TESBoundObject&)> a_filter, bool a_noInit = false);
+        template <class Reason>
+        void RemoveItem(TESBoundObject* a_item, std::int32_t a_count, Reason a_reason, void* a_extraList, TESObjectREFR* a_moveToRef);
+    };
+
+    enum class ITEM_REMOVE_REASON { kRemove = 0 };
+    namespace SendHUDMessage
+    {
+        void ShowHUDMessage(const char* a_notification, const char* a_soundToPlay = nullptr, bool a_cancelIfAlreadyQueued = true);
+        void ShowInventoryChangeMessage(TESBoundObject* a_object, std::int32_t a_count, bool a_added, bool a_playSound, const char* a_objectName = nullptr);
+    }
+    namespace SendUIMessage
+    {
+        void SendInventoryUpdateMessage(TESObjectREFR* a_inventoryRef, const TESBoundObject* a_updateObj);
+    }
+    class ObjectRefHandle
+    {
+    public:
+        [[nodiscard]] NiPointer<TESObjectREFR> get() const;
+    };
+    enum class SIT_SLEEP_STATE : std::uint32_t { kNormal = 0, kIsSitting = 3 };
+    class ActorState
+    {
+    public:
+        [[nodiscard]] SIT_SLEEP_STATE GetSitSleepState() const noexcept;
+    };
+    class TESFurniture : public TESBoundObject
+    {
+    public:
+        [[nodiscard]] bool HasKeywordString(std::string_view a_editorID) const;
+    };
+    class TESObjectANIO : public TESForm
+    {
+    public:
+        [[nodiscard]] const char* GetModel() const;
+    };
+    class PlayerCharacter : public TESObjectREFR
+    {
+    public:
+        static PlayerCharacter* GetSingleton();
+        [[nodiscard]] bool      IsInCombat() const;
+        [[nodiscard]] NiAVObject* Get3D(bool a_firstPerson) const;
+        bool                      GetGraphVariableBool(const BSFixedString& a_name, bool& a_out) const;
+        bool                      SetGraphVariableInt(const BSFixedString& a_name, std::int32_t a_in);
+        bool                      NotifyAnimationGraph(const BSFixedString& a_event);
+        [[nodiscard]] ObjectRefHandle GetOccupiedFurniture() const;
+        class ActorState*       AsActorState();
+    };
+
+    class TES
+    {
+    public:
+        static TES* GetSingleton();
+        void        ForEachReference(std::function<BSContainer::ForEachResult(TESObjectREFR*)> a_callback);
     };
 
     enum class UI_MESSAGE_TYPE : std::uint32_t
@@ -228,13 +697,55 @@ namespace RE
         IUIMessageData*          data;
     };
 
-    class BookMenu
+    enum class UI_MENU_FLAGS : std::uint32_t
+    {
+        kNone = 0,
+        kPausesGame = 1 << 0,
+        kUsesCursor = 1 << 2
+    };
+    class IMenu
+    {
+    public:
+        struct Flags
+        {
+            void set(UI_MENU_FLAGS);
+            void reset(UI_MENU_FLAGS);
+        } menuFlags;
+        [[nodiscard]] bool UsesCursor() const;
+    };
+    class CursorMenu
+    {
+    public:
+        static constexpr std::string_view MENU_NAME = "Cursor Menu";
+    };
+    struct ItemList
+    {
+        void Update();
+        void Update(TESObjectREFR* a_owner);
+    };
+    class InventoryMenu : public IMenu
+    {
+    public:
+        static constexpr std::string_view MENU_NAME = "InventoryMenu";
+        struct RUNTIME_DATA
+        {
+            ItemList* itemList;
+        };
+        RUNTIME_DATA& GetRuntimeData();
+    };
+    class BookMenu : public IMenu
     {
     public:
         static constexpr std::string_view MENU_NAME = "Book Menu";
         struct RUNTIME_DATA
         {
-            GPtr<GFxMovieView> book;
+            GPtr<GFxMovieView>    book;
+            NiPointer<NiAVObject> bookModel;
+            std::uint32_t         numRenderTargets;
+            bool                  closeMenu;
+            bool                  isNote;
+            NiSourceTexture*      pageTexture;
+            NiPointer<BSGeometry> pageTextGeo;
         };
         RUNTIME_DATA&         GetRuntimeData();
         static TESObjectBOOK* GetTargetForm();
@@ -254,6 +765,21 @@ namespace RE
         template <class T>
         GPtr<T> GetMenu();
         bool    IsMenuOpen(std::string_view a_menuName) const;
+        std::vector<GPtr<IMenu>> menuStack;
+        using Create_t = IMenu*();
+        struct UIMenuEntry
+        {
+            GPtr<IMenu> menu;
+            Create_t*   create;
+        };
+        std::map<BSFixedString, UIMenuEntry> menuMap;
+    };
+
+    class UIMessageQueue
+    {
+    public:
+        static UIMessageQueue* GetSingleton();
+        void                   AddMessage(const BSFixedString& a_menu, UI_MESSAGE_TYPE a_type, IUIMessageData* a_data);
     };
 
     class ControlMap
@@ -271,6 +797,8 @@ namespace RE
         BSFixedString      cancel;
         BSFixedString      prevPage;
         BSFixedString      nextPage;
+        BSFixedString      leftEquip;
+        BSFixedString      rightEquip;
     };
 
     // ---------------------------------------------------------------- input
@@ -284,9 +812,17 @@ namespace RE
     class CharEvent;
     class ButtonEvent;
 
+    enum class INPUT_EVENT_TYPE : std::uint32_t
+    {
+        kButton = 0,
+        kMouseMove,
+        kChar
+    };
+
     class InputEvent
     {
     public:
+        [[nodiscard]] INPUT_EVENT_TYPE GetEventType() const;
         [[nodiscard]] INPUT_DEVICE GetDevice() const;
         CharEvent*                 AsCharEvent();
         const CharEvent*           AsCharEvent() const;
@@ -345,5 +881,26 @@ namespace RE
         BSWin32KeyboardDevice*       GetKeyboard();
         template <class T>
         void AddEventSink(BSTEventSink<T>* a_sink);
+    };
+
+    template <class T>
+    class BSTArray : public std::vector<T>
+    {
+    };
+
+    class TESDataHandler
+    {
+    public:
+        static TESDataHandler* GetSingleton();
+        template <class T>
+        BSTArray<T*>& GetFormArray();
+        template <class T>
+        T* LookupForm(FormID a_localFormID, std::string_view a_modName);
+    };
+
+    class TESGlobal : public TESForm
+    {
+    public:
+        float value;
     };
 }

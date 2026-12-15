@@ -9,6 +9,8 @@
        stays vanilla. Never ship the MTASC output directly: it contains the declaration stub.
        --fonts adds swf/fonts/BookFonts.swf (bold/italic copies of the book fonts, tools/fontgen).
     3. Result: dist/Interface/book.swf, copied to <MO2 mods>\DynamicBookFramework\Interface\book.swf.
+       UI overhaul patches (swf/fonts/patches/<overhaul>/BookFonts.swf): dist/patches/<overhaul>/Interface/
+       book.swf, copied to <MO2 mods>\DynamicBookFramework - <overhaul> patch\Interface\book.swf.
 .PARAMETER MTASC
     Path to mtasc.exe if it is not found automatically.
 #>
@@ -74,12 +76,40 @@ $spliceExit = $LASTEXITCODE
 $ErrorActionPreference = "Stop"
 if ($spliceExit -ne 0) { throw "SwfSplice failed (exit $spliceExit)." }
 
+# --- 2b. UI overhaul patches --------------------------------------------------------------
+# swf\fonts\patches\<overhaul>\BookFonts.swf: our bold/italic copies of the fonts that overhaul maps
+# $SkyrimBooks / $HandwrittenFont to (tools/fontgen). Each gives its own book.swf: the patch.
+$Patches = @()
+$PatchRoot = Join-Path $Root "swf\fonts\patches"
+if (Test-Path $PatchRoot) {
+    foreach ($dir in Get-ChildItem $PatchRoot -Directory) {
+        $patchFonts = Join-Path $dir.FullName "BookFonts.swf"
+        if (-not (Test-Path $patchFonts)) { continue }
+        $patchOut = Join-Path $Root "dist\patches\$($dir.Name)\Interface\book.swf"
+        New-Item -ItemType Directory -Force (Split-Path -Parent $patchOut) | Out-Null
+        Write-Host "`nPatch for $($dir.Name) ..."
+        $ErrorActionPreference = "Continue"
+        & $Splice $Base $Compiled $patchOut "__Packages.BookMenu" "--fonts" $patchFonts 2>&1 | ForEach-Object { "$_" } | Out-Host
+        $patchExit = $LASTEXITCODE
+        $ErrorActionPreference = "Stop"
+        if ($patchExit -ne 0) { throw "SwfSplice failed for the $($dir.Name) patch (exit $patchExit)." }
+        $Patches += [pscustomobject]@{ Name = $dir.Name; File = $patchOut }
+    }
+}
+
 # --- 3. deploy --------------------------------------------------------------------------
 if ($env:SKYRIM_MODS_FOLDER) {
     $Deploy = Join-Path $env:SKYRIM_MODS_FOLDER "DynamicBookFramework\Interface"
     New-Item -ItemType Directory -Force $Deploy | Out-Null
     Copy-Item $Out (Join-Path $Deploy "book.swf") -Force
     Write-Host "`nDeployed to $Deploy\book.swf" -ForegroundColor Green
+    foreach ($patch in $Patches) {
+        # a separate MO2 mod per patch, to enable with that overhaul (after DynamicBookFramework)
+        $patchDeploy = Join-Path $env:SKYRIM_MODS_FOLDER "DynamicBookFramework - $($patch.Name) patch\Interface"
+        New-Item -ItemType Directory -Force $patchDeploy | Out-Null
+        Copy-Item $patch.File (Join-Path $patchDeploy "book.swf") -Force
+        Write-Host "Deployed the $($patch.Name) patch to $patchDeploy\book.swf" -ForegroundColor Green
+    }
 } else {
     Write-Host "`nSKYRIM_MODS_FOLDER not set: copy $Out to <MO2>\mods\DynamicBookFramework\Interface\ yourself." -ForegroundColor Yellow
 }

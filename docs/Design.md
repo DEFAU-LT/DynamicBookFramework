@@ -270,7 +270,11 @@ book.swf, and bold/italic runs are written with those faces (core/Html ExportFac
 The model keeps vanilla face names. fontconfig.txt is not touched.
 Font mods: book.swf compares the width of a test word in `$SkyrimBooks` / `$HandwrittenFont` with our
 copies at every book open; a difference means a font mod replaced the vanilla font, and then bold/italic
-runs stay in the player's font (ExportOptions). Override: iBoldItalicFonts (-1 auto, 0 never, 1 always). Vanilla texts that use <b>/<i>
+runs stay in the player's font (ExportOptions). Override: iBoldItalicFonts (-1 auto, 0 never, 1 always).
+UI overhauls that map the book fonts elsewhere get a patch: the same copies made from their fonts
+(tools/fontgen --books/--handwritten, DefineFont2 or 3), in swf/fonts/patches/<overhaul>/BookFonts.swf;
+build-swf builds one book.swf per patch (dist/patches/<overhaul>/Interface/book.swf), installed over
+DBF's. First: Oathvein UI (Trattatello). Vanilla texts that use <b>/<i>
 (~110) now show them as written.
 
 ## 10c. Shortcuts (configurable)
@@ -313,6 +317,272 @@ keeps the bookmark with its text. Optional label and color
   the cursor (bookmark exactly there; the cursor jumps to the next one). While reading there is no
   cursor: the open spread (marked at the top of the left page; the book turns to the next one).
   Drawing ribbons is the book menu's job (Extended Book Menu).
+
+## 10f. Creating books in game (2026-12-12)
+
+No DPF / DFG: DPF RE keeps its slots in one global file shared by every save, DFG keeps its forms in
+the Data folder keyed by EditorID (FormIDs can change), and the original DPF had duplicate-FormID and
+asynchronous-creation bugs. The engine itself does what is needed, as documented and tested by
+SkyrimNet Physical Diaries (docs/BOOK_FORMS.md in zevck/SkyrimNet-Physical-Diaries, GPL-3; we use
+their findings, not their code):
+1. a form with a change record is written to the save; 2. on load the engine recreates 0xFF forms
+before inventories resolve; 3. the save keeps only the form's flags (name, model, type: ours to
+re-apply); 4. the engine allocates the 0xFF FormID; 5. FormIDs are stable within a save's timeline,
+and a form the loaded save does not mention is renumbered; 6. SKSE load callbacks run after
+inventories resolve; 8. a form must never leave the save while a world copy may exist (its FormID is
+reused at once and the copy loads with an unrelated base: crash).
+
+`engine/CreatedBooks`: `IFormFactory::Create<TESObjectBOOK>()`, clear kTemporary, `AddChange(kFlags)`;
+copy the template's look (type tome/note, world + inventory model, bounds, item card, sounds,
+keywords, weight, value; not flags, not text); title. Cosave record `CBOK` (FormID, template FormID
+resolved through SKSE, title); load callback fills each form in, drops records whose form is gone
+(and their text, bookmarks, access). kPostLoadGame: disable/enable world copies in loaded cells (their
+3D was built while the form was empty). A created book always has a stored text (empty at first), so
+what the game reads for a form without a plugin is never shown; its original text is empty.
+Created books are never removed (fact 8). Other mods reading a created book's text through
+GetDescription get nothing for now (a GetDescription hook could serve it later).
+API: CreateBook(template, title) (main thread) / SetBookTitle / IsCreatedBook. In game: SKSE Menu
+Framework > Dynamic Book Framework > Create a book (title + a carried book to copy the look of).
+Catalog of looks (decided 2026-12-12): belongs to Extended Book Menu, with real 3D previews drawn by
+the game (always the installed meshes / texture overhauls; flat cover images would be guesses). The
+framework will then add an API listing every distinct look loaded by the game (model + texture swap +
+tome/note + a representative name + plugin, identical looks merged). Until then the fallback page
+only offers the books the player carries.
+
+## 10g. Fill-in-the-blanks writing (2026-12-12, for the Transcription Framework)
+
+A book page can show blanks ('_') that the player deciphers (`core::FillIn`, unit tested). Rules
+decided with the user:
+- typing fills the blank at the cursor and moves to the next unsolved blank (solved ones skipped);
+  after the last blank further letters are ignored; Backspace takes back the letter before the
+  cursor, Delete the one at it; arrows / Home / End move between unsolved blanks
+- Enter submits everything typed: one attempt, and every Enter costs magicka (SpellScribe's rule).
+  Right letters stay in ink, wrong ones vanish (nothing remains of them)
+  - exactly one letter typed = a probe: every other place where that letter appears is shown in
+    handwriting as a hint, until the player types again (a memory game for beginners)
+  - several letters = writing (a word, the whole line: for players who can read the script or have
+    the codex open): no hints, otherwise one Enter would reveal everything
+- given letters (mastered ones, auto-filled by default) are solved from the start
+- easy mode (the Transcription Framework's setting, default on; API v2 KeepFillHints): once a
+  letter is found right, its other unsolved places stay shown in faded ink until solved
+- when every blank is solved, Enter finishes the puzzle (SpellScribe: the spell is learned)
+- brute force is allowed; nothing but the magicka per Enter limits it
+- a solved puzzle stays in the book (user, 2026-12-12): the cipher text with the handwritten
+  transcription under it is stored as the book's text (saved with the game), so the player can come
+  back to compare runes and letters; the tome is not consumed
+- progress on an unsolved puzzle (solved letters) is kept per book and saved with the game; typed but
+  unsubmitted letters and hints are not
+Engine (`engine/FillSession`, 2026-12-12): BeginFill shows the page on the open book through
+`BookSession::ShowDocument` (model only, never stored; `_temporary`); while active, EditInput sends
+letters (upper-cased) and Backspace / Delete / arrows / Home / End / Enter to FillSession, the menu
+hook swallows menu input, and Esc closes the book (typing mode may keep it from arriving as Cancel);
+writing cannot start. Enter sends kFillEnter (the owner reads GetFillTyped, calls JudgeFill and maybe
+ShowFillHints) or kFillDone. FinishFill(html) keeps a page as the book's stored text
+(`KeepDocument`: shown own text first so bookmarks follow), FinishFill(nullptr) shows the own text
+again. Closing the book drops the fill-in. A replaced document (SetText...) ends it.
+bDebug test: a book titled "Puzzle Test" (Create a book) plays a sample incantation through the
+public API only (api/Api.cpp TestPuzzle).
+
+## 10h. Transcription Framework + SpellScribe rebuild (planned, 2026-12-12)
+
+Old versions' source is lost; rebuilt on the 2.0 API (analysed from the released DLLs' strings, files
+and screenshots). Three layers:
+1. Dynamic Book Framework: fill-in-the-blanks (10g), temporary page text, created books.
+2. Transcription Framework (separate mod, reusable by other mods): puzzles registered by book, the
+   puzzle page (cipher text in a script font + blanks), checking guesses (10g), letter mastery (a
+   letter is mastered after N correct transcriptions; mastered letters are auto-filled, on by
+   default, a setting), the mastery popup (own SWF overlay, replacing the PrismaUI one: rune fading into the
+   letter + progress bar), the codex.
+3. SpellScribe: every spell tome found at game start (spell remembered, instant learning turned off:
+   no SkyPatcher list), lore-friendly incantations generated per spell (school, effects, delivery,
+   name; deterministic; longer for higher levels; Read The Spell Incantation `_DESC.ini` files override),
+   magicka cost per Enter (guess), regen paused during a puzzle, exhaustion debuff, learning the spell.
+Settings in SKSE Menu Framework (no PrismaUI / PMCM).
+Codex (built last): a real note item, readable normally, that appears after Shalidor's Insights. Its
+page is the key drawing; each mastered letter appears in every spot that has it (drawn by book.swf
+over the image). Assets ready (2026-12-12): Recovered/SpellScribe/codex/magescript_key_blank.png
+(the old SpellScribe key, 800x1280, all 49 letters erased, nothing is decoration) and
+magescript_key_slots.json (one spot per letter: letter, x, y, w, h). During a puzzle a hotkey
+brings the codex note in over the tome (two books open at once) and sends it back; first as a flat
+overlay, then as the real 3D note once the book menu's 3D scene is researched (shared with Extended
+Book Menu).
+Old bugs to avoid: words split across lines (letter-spaced text broke mid-word), typed text passed
+through a watched file, hand-kept spell mod list.
+
+## 10i. Mouse (decided 2026-12-12, research next)
+
+- Reading: a click on a page starts writing at the nearest spot in its text. Pages turn with the
+  keys only; vanilla's left/right click page turning goes. (Page-edge turning was tried and dropped:
+  words at the edge of a page must stay clickable.)
+- Writing: a click places the cursor (either visible page), dragging selects, a double-click selects
+  a word.
+- Fill-in puzzles: a click on a blank moves the cursor there.
+Hard part: the pages are render targets on the curved 3D book, so a screen point must be traced
+through the camera onto the page mesh (-> page texture coordinates -> TextField.getCharIndexAtPoint).
+Research: the book NIF's page nodes / UVs and their screen projection, showing the cursor in the
+Book Menu, vanilla's click page turning. Shared with Extended Book Menu (3D book, codex note).
+
+## 10j. Page pictures (API v3, 2026-12-12)
+
+ShowPagePicture(side, image, w, h, marks, font, colour, backdrop): book.swf `ShowPicture` adds
+`Picture_mc` to the slot of that page (BookSession::SlotForSide): a text field holding one
+`<img src='img://...'>` (the game loads textures for text fields; its gutter measured with
+getCharBoundaries), fitted into the page (notes: the stage height), then each mark as its own text
+field, the letter centred in its spot. backdrop: a paper sheet with a shadow under it. Removed by
+HidePagePicture, a page turn (TurnPage) or the menu closing. Used by the Transcription Framework's codex.
+The image must be registered with the game's image loader first, or the field shows the missing-image
+placeholder: the game does it only for images in the book's own text (SendBookText ->
+BookMenu::PreloadImagesFromText, AE 51055: a BSScaleformExternalTexture per <img>, PNG or DDS, kept
+in BookMenu+0x50 until the menu closes). Flash::PreloadImage calls that function with just the
+picture's tag, every time it is shown (AE only for now). Only a PNG is registered under its path
+(LoadPNG keys it by the src); a DDS is keyed by its texture's own name and is not found. The key
+is a CRC32 (case-sensitive) of the path as ExtractImgSrcPath leaves it: lower-cased and with '/'
+turned into '\\' (its table maps both), in place, in the text the page then shows (seen in the log:
+"img://textures\\interface\\...png"). So the src we give the page is lower-cased too, or the lookup (LoadImage, AE 84468)
+misses and the field shows the placeholder.
+
+- Version 5 (2026-12-14): ShowPagePicture2 takes PageMark2 marks, each with a font (an index into the
+  fonts given) and an optional colour; book.swf's marks string became "x,y,w,h,letter[,font,colour]"
+  with the fonts "a|b|..." (old marks still work: font 0, the picture's colour). For SpellScribe's
+  Mage's notes: a Mage Script glyph and its Latin letter on one drawing.
+- Version 6 (2026-12-14): SetBookCodex2, a codex for the browsing list with PageMark2 marks (fonts
+  "a|b" in Codex.font, book.swf picks each mark's): SpellScribe's Mage's notes, browsed on any book.
+- Version 7 (2026-12-14): picture layers. ShowPagePicture3 / SetBookCodex3 take PictureLayer images
+  placed in the picture (x, y, w, h in its pixels): the image string becomes "base|layer@x,y,w,h|...";
+  Flash::ShowPicture registers every image with the loader; book.swf draws the base, each layer in its
+  rectangle, then the marks. SpellScribe's notes: a text page with a figure set into it.
+
+## 10k. A note laid on the page (API v3, 2026-12-13)
+
+ShowPageNote(model, nullptr) / HidePageNote / HasPageNote, `engine/NoteOverlay`. LoadBookModel
+(AE 51058) Demands the book's model, clones it into BookMenu runtime bookModel and attaches it to
+the UI 3D scene. We Demand + Clone the note's reading model (its inventory model, Note01\Note01.nif)
+and attach it under bookModel.
+- Open shape: the clone has no animation and would stay folded. When any note is read, its parts'
+  local transforms are recorded (PreDisplay, frames 150/400/900 of a note) into
+  Data/SKSE/Plugins/DynamicBookFramework_NotePose.txt; the clone's animation controllers are removed
+  and the pose applied every frame.
+- Its paper ('Base Page1', a copy of the material) shows the right page image 0x6A, the UVs mapped
+  onto the book's page box (book u 0.033..0.699 v 0.028..0.949, note u 0.107..0.949 v 0.042..0.935:
+  the book's paper texture holds page edges on its right). What is drawn there (ShowPagePicture(1),
+  the codex and its letters) is on the note. Meanwhile the book's right page ('Base Page2') shows its
+  own paper (render target index -1), so the drawing is on the note only.
+- Placed from the right page's corners measured relative to the book model, sized from the model's
+  bound radius, plus the player's fine-tuning ([PageNote] offset, size, lean, turn). Swings in from
+  behind the book round its right side (fSlideSeconds, default 0.7 s) in AdvanceMovie; detached when gone.
+- A page picture hidden while the note is there stays until the note has left (HidePictureWhenGone).
+- Closing: the first kHide starts the book's closing and the note swings away meanwhile
+  (fCloseSlideSeconds, 0.7 s); the last kHide (closeMenu set) or kForceHide drops it with the menu.
+  Holding the close back froze the game.
+
+## 10l. The black right page (2026-12-13)
+
+Symptom: on some tomes (Conjuration, Restoration) under a Mage Script puzzle the right page image was
+black with one diagonal line of paper. RenderPagesToTargets (AE 51052) does, for each page image
+0x69+i: ImageSpaceManager effect 0x22 copies the paper (runtime pageTexture) into it (the call at
++0x6C), ShowPageAtOffset(i), SetRenderTarget, Display. Measured (engine/PageDiagnostics): before the
+first copy no primitive topology is set and the effect sets triangle list; before a later copy
+Scaleform has left line strip after drawing the previous page, and the effect keeps it (the renderer's
+state cache believes triangle list is still set): the paper quad is drawn as its outline and diagonal.
+Which topology Scaleform leaves depends on what it drew last, hence the tome and text dependence.
+Fix (AE, always on): the call at +0x6C is hooked; before each later copy the topology is set to the
+one the first copy used (triangle list).
+Wrong leads, removed: a dead pageTexture pointer (Faster Textures), shared page materials, clipped
+text fields, clearing the targets (transparent, then opaque), the blending.
+Diagnostic (bDebug only): ~90 frames after a book opens or a note is laid, one frame is logged with
+`[diag]`: the pages' materials and flags, the D3D11 state (target, blend, depth/stencil, rasterizer,
+viewport, scissor, topology, layout, buffers, shaders, texture/sampler 0) before and after each paper
+copy, and 12 pixels of each page image. At most 12 records a session.
+
+## 10m. Books from 1.x (2026-12-13)
+
+Settings menu "Books from 1.x", `engine/Migration` (format: `core/OldBooks`, tested). 1.x kept, in
+Data/SKSE/Plugins/DynamicBookFramework/: any .ini (subfolders too) with [Books] <title> = <file>.txt,
+the text in books/<file>.txt (plain lines / HTML, "[bookmarkN]" lines), each save's entries in
+";;SAVE_BLOCK ID PARENT;;" .. ";;END_SAVE_DATA;;" blocks, and _SaveHistory.log (ID, PARENT per save).
+A book showed the text outside blocks plus the blocks of the loaded save and its ancestors.
+- The menu lists the 1.x saves (newest first; the current character's first: the save file name's
+  second part, e.g. DDC6E878, from SKSE kPreLoadGame / kSaveGame), or none (only the text outside
+  blocks). The player picks the save the story continues from.
+- Import (main thread): per mapping, the book of that name (Skyrim's books, case-insensitive), the
+  assembled text, its [bookmarkN] lines removed and kept as bookmarks ("Bookmark N") at the start of
+  the line that followed; HTML imported like a vanilla description; stored like a written book (cosave),
+  bookmarks replaced. Books already written in with 2.0 are skipped unless "Replace" is ticked.
+
+## 10n. Reading and writing animations (2026-12-13, through Offset Movement Animation 2026-12-14)
+
+The player reads or writes while a book is open: standing, sitting or riding, the upper body only.
+Needs Open Animation Replacer, Offset Movement Animation (a behavior patch by Xing & GiraPomba, run
+through Pandora or Nemesis) and an unpaused Book Menu (Skyrim Souls RE). Without them books work the same.
+
+- **State**: `DynamicBookFramework.esp` (light plugin, made by `tools/makeesp/make_esp.py`, no
+  Creation Kit needed) holds the global `DBF_BookState` (0x800): 0 no book, 1 reading (any book or
+  note), 2 writing (writing mode). `engine/BookAnimations` sets it every frame in the Book Menu's
+  PreDisplay, clears it when the book starts closing and on load/new game.
+- **Why a global**: OAR's custom-condition API is GPL-3 and DBF is MIT; a global needs no code from
+  OAR, and its stock `CompareValues` condition reads it.
+- **The overlay**: Offset Movement Animation plays a looping clip (animations/GPMAOffsetAnimation.hkx)
+  over whatever the body is doing, started by the anim event `OffsetGPMA` and stopped by
+  `OffsetGPMAStop`; `iGPMAOffsetType` 0 = both arms and the upper body; `bGPMAInstalled` is true when
+  its patch is in the behaviours. On the main thread, when the props are asked for, DBF starts it (if
+  installed) and stops it when the book closes.
+- **Configs** (`data/Meshes/actors/character/animations/OpenAnimationReplacer/DynamicBookFramework`):
+  `Reading` (state 1: idlebook_onepage / idlebook_pagesturn) and `Writing` (state 2:
+  idlewriteledgerwrite) replace that clip as `_variants_GPMAOffsetAnimation`, player only (IsActorBase
+  Skyrim.esm 7), interruptible so the clip follows the state. Clips from the 1.x journal mod. The first
+  version replaced mt_idle and the chair idles per pose (ReadingStanding ... WritingSitting); those
+  folders are gone (their configs shipped disabled for installs that still have them).
+- **Props**: an OAR clip carries no anim objects (vanilla loads them through the idle's behaviour), so
+  `BookAnimations` attaches the vanilla ones (Skyrim.esm ANIO: AnimObjectBook 0x9920D, AnimObjectQuill
+  0xEA339) to the skeleton node each model names in its "Prn" extra data (AnimObjectL/R), only while
+  the overlay plays: the book while reading, the same book and the quill while writing.
+
+## 10o. Notes on any book (2026-12-14)
+Clicks while a note settles (2026-12-15): a Shift+click while a note is still sliding onto the page or
+swinging in over another waits (up to 3 kept, in order; BookNotes::Tick, every frame after
+NoteOverlay::Tick) and runs once it has landed: two swinging in at once took the page image of the one
+under from it. Closing the note, a page turn or the book closing drop the waiting clicks.
+
+Notes the player writes about a book, laid over its pages on the 3D note (NoteOverlay), each one a
+note item in the inventory.
+- **Clicks** (BookMouse, Shift held): nothing up: Shift+Left click lays the first item over the left page,
+  Shift+Right click over the right page. Something up: Shift+Right click the next item, Shift+Left click
+  the previous one, round the list. A click without Shift sends it away; a page turn too.
+- **One list on every book**, the relevant first (BookNotes::Items): the codices marked relevant (a
+  puzzle's own), the open book's notes, the other codices, the notes on other books, the empty note. The
+  item up is kept by what it is (not its place), so the list may change under it.
+- **Codices** (API v4, SetBookCodex/RemoveBookCodex, 2026-12-14): a mod hands the open book its codices
+  (TF: every codex the player carries, on kBookOpened; the puzzle's own marked relevant). Drawn like a
+  note: into the spare slot (Flash::ShowPicture), so on either page. No codex key: one system, Shift+click.
+  ShowPageNote (v3) still lays a note showing the right page's image, for other callers.
+- **Its own surface**: the pages under the note keep their text. The book menu renders 4 page images
+  (0x69..0x6C) every frame, one per slot of the page cache; the open spread uses two (the book model's
+  'Base Page1' / 'Base Page2' materials say which), the turning sheet the others between turns only. The
+  note's paper shows a spare one (BookNotes::SpareSlot: not used by those two materials nor by the
+  model's spread), and BookSession::GetSlotText gives that slot the note's text. A turn needs every
+  slot: the note goes away first (BookSession::TurnPage -> BookNotes::OnPageTurn).
+- NoteOverlay takes a side (the left page is the right one mirrored about the spine; it swings out to
+  the left) and the page image its paper shows (0x6A for the codex, which also hides the right page's own
+  image while it lies there: remembered and put back, not assumed to be 0x6A).
+- **Browsing is animated**: the next item swings in on top of the one there (NoteOverlay::ShowOnTop: two
+  sheets; the new one lies a little toward the camera), the old one lying still with its own text in its
+  own spare slot (BookNotes' Under; the spread uses 2 of the 4 slots, the two sheets the other 2) until
+  the new one has landed. Whether a sheet shows the right page's image (ShowPageNote) or its own is a flag
+  (ownImage), not the image number: a spare slot can be 1 (0x6A) after page turns, which once made every
+  Shift+click start the list again.
+- **Writing**: Enter with a note up writes on it (BookSession::StartWriting hands over: _noteWriting; its
+  typing, keys, paragraphs and formats go straight to the spare slot's field; Ctrl+Z/Y/C/X/V/A work on
+  the note: its own undo history, cleared when it starts or splits; paste takes the Windows clipboard's
+  text; bookmarks stay with the book). Esc, a click, browsing or closing keeps what was written.
+- **Items**: a note is a created book that looks like Skyrim.esm's first note (CreatedBooks), titled
+  "Notes on <book> part n", with its text in Storage; it is made when the empty note gets its first letters
+  and needs a Roll of Paper (Skyrim.esm 0x33761), used up unless [BookNotes] bUsePaper is off. A full note
+  (BookSession::OnPageOverflow -> BookNotes::OnOverflow: what fits stays, measured like a page) continues
+  on a new note (another roll; none: the rest is dropped, with a message). The book keeps the list of its
+  notes (cosave NOTS); one not in the player's inventory is not shown (gone with the item). A note item
+  read on its own is a normal DBF note, readable and writable.
+- Stage 1: the surface, both sides, browsing, the empty note. Stage 2: writing, the items, paper, the
+  codices in the one list. Left note default 4.3 toward the player.
 
 ## 11. Build order (each step: works, committed, pushed)
 

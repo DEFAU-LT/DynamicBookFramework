@@ -4,6 +4,7 @@
 #include "core/Html.h"
 #include "core/Utf.h"
 #include "engine/BookSession.h"
+#include "engine/CreatedBooks.h"
 #include "engine/Events.h"
 #include "engine/Storage.h"
 
@@ -44,11 +45,29 @@ namespace engine::Books
         }
     }
 
+    RE::FormID CreateBook(RE::FormID a_template, std::string_view a_title)
+    {
+        const auto* look = a_template ? Lookup(a_template) : nullptr;
+        if (a_template && !look) {
+            logger::warn("CreateBook: {:08X} is not a book", a_template);
+            return 0;
+        }
+        auto* book = CreatedBooks::Create(look, a_title);
+        if (!book) {
+            return 0;
+        }
+        Storage::Set(book->GetFormID(), core::RichText{});  // its text is ours from the start
+        return book->GetFormID();
+    }
+
     std::optional<core::RichText> Original(RE::FormID a_book)
     {
         auto* book = Lookup(a_book);
         if (!book) {
             return std::nullopt;
+        }
+        if (CreatedBooks::IsCreated(a_book)) {
+            return core::RichText{};  // created blank; it has no text in any plugin
         }
         RE::BSString description;
         book->GetDescription(description, nullptr);
@@ -132,6 +151,11 @@ namespace engine::Books
 
     bool Reset(RE::FormID a_book)
     {
+        if (CreatedBooks::IsCreated(a_book)) {
+            // its original is empty; keep an (empty) stored text, so the menu never shows what the
+            // game reads for a form that came from no plugin
+            return SetText(a_book, core::RichText{});
+        }
         auto original = Original(a_book);
         if (!original) {
             return false;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "engine/BookScene.h"
+
 // State of the currently open book: the model, the writing state, and the glue between
 // book.swf (Scaleform natives), the Book Menu hook and the edit input sink.
 //
@@ -43,9 +45,14 @@ namespace engine
         void           OnEditBoundary(int a_direction);  // +-1 caret left the page, +-2 delete across the edge
 
         // --- called from the menu hook / UI tasks (may Invoke AS) --------------------------
-        void StartWriting();  // Enter
+        void StartWriting(std::optional<std::size_t> a_at = std::nullopt);  // Enter (a_at: a mouse click)
         void StopWriting();   // Esc / menu closing
         void OnMenuClose();
+
+        // mouse (main thread): a press on a page, dragging with the button held, the release
+        void MouseDown(const BookScene::PageHit& a_hit, bool a_doubleClick);
+        void MouseDrag(const BookScene::PageHit& a_hit);
+        void MouseUp();
         void Tick();  // every frame while the book is open
         // The hook lets through the page-turn events we send ourselves.
         bool ConsumeOwnTurnEvent(const RE::BSFixedString& a_event);
@@ -71,6 +78,15 @@ namespace engine
         bool ReplaceDocument(RE::FormID a_book, const std::function<void(core::RichText&)>& a_change, bool a_store = true);
         void RefreshAccess(RE::FormID a_book);  // main thread, after a mod changed the book's access
         void GoToPage(std::size_t a_page);      // main thread: turn there with the vanilla animation
+        // Main thread. A page shown on the open book without being saved (fill-in puzzles), the
+        // book's own text shown again, or a page kept as the book's stored text.
+        bool ShowDocument(RE::FormID a_book, core::RichText a_doc);
+        bool ShowOwnDocument(RE::FormID a_book);
+        bool KeepDocument(RE::FormID a_book, core::RichText a_doc);
+        // Main thread: a_doc fits on one page of the open book (fill-in centring).
+        [[nodiscard]] bool FitsOnePage(const core::RichText& a_doc);
+        // Main thread: the Flash slot showing a page of the spread (0 left / the note, 1 right).
+        [[nodiscard]] std::optional<std::size_t> SlotForSide(int a_side);
         // Any thread; nullopt when no book is open (or a_book is not the open one).
         [[nodiscard]] std::optional<std::size_t> PageStartOf(RE::FormID a_book, std::size_t a_page) const;
         [[nodiscard]] std::optional<std::size_t> PageOfPosition(RE::FormID a_book, std::size_t a_position) const;
@@ -85,6 +101,8 @@ namespace engine
         [[nodiscard]] bool IsCapturingInput() const;
         [[nodiscard]] bool IsWriting() const { return _writing.load(); }
         [[nodiscard]] bool IsOpen() const { return _open.load(); }
+        [[nodiscard]] bool IsNoteOpen() const;  // the open item is a note (one page)
+        [[nodiscard]] core::ExportOptions PageExportOptions() const;  // how pages are written for Flash
         void               RequestStartWriting();  // input thread -> UI task
         void               RequestStopWriting();
 
@@ -124,6 +142,17 @@ namespace engine
             kDeleting
         };
         void Checkpoint();
+        // The note laid on the book being written on (BookNotes): its own undo steps; caret in Flash
+        // characters, selection in its text's units.
+        struct NoteState
+        {
+            core::RichText doc;
+            std::size_t    caret{ 0 };
+            std::size_t    selectionBegin{ 0 };
+            std::size_t    selectionEnd{ 0 };
+        };
+        std::optional<NoteState> NoteSnapshot();
+        void                     NoteCheckpoint();
         // Append-only rules (hardcore): true if the caret is at the end of the book with nothing selected.
         bool AtInkEnd();
         void MoveToInkEnd();
@@ -139,7 +168,9 @@ namespace engine
         void Restore(const core::HistoryEntry& a_entry);
         void Save();
         void FollowBookmarks();  // bookmarks move with the text changed since _savedText
-        void StepToGoal();  // GoToPage: one turn towards _goal
+        void StepToGoal();
+        std::optional<std::size_t> ClickPosition(const BookScene::PageHit& a_hit, std::size_t& a_page, std::size_t& a_chars,
+            bool a_charUnder = false, bool a_log = false);  // GoToPage: one turn towards _goal
         void CaptureFor(std::chrono::milliseconds a_grace);
 
         mutable std::recursive_mutex _lock;
@@ -152,10 +183,14 @@ namespace engine
         core::ExportOptions        _export;  // bold/italic font copies (font mods)
         core::RichText             _original;  // the text the book came with
         std::u16string             _savedText;  // the text as last stored (bookmarks follow changes from it)
+        bool                       _temporary{ false };  // the model shows a page that is not the book's text
         core::Access               _access{ core::Access::kFull };
         bool                       _changed{ false };  // the player changed the book this writing session
         std::optional<std::size_t> _goal;              // GoToPage target
         std::atomic<bool>          _navigating{ false };
+        bool                       _dragging{ false };  // mouse button held after a press on the text
+        std::size_t                _dragPage{ 0 };
+        std::size_t                _dragAnchor{ 0 };  // Flash characters in that page  // bDebug: when to log the 3D book (mouse research)
         std::size_t                _locked{ 0 };  // add-only: length of the original text
         RE::FormID                 _bookID{ 0 };
         std::size_t                _editPage{ 0 };
@@ -165,10 +200,12 @@ namespace engine
         std::int64_t               _nextTurnTry{ 0 };  // steady_clock ticks: when to ask for the next turn
         bool                       _reflowQueued{ false };
         core::History              _history;
+        core::History              _noteHistory;  // the note being written on (cleared when it starts or overflows)
         Action                     _lastAction{ Action::kNone };
         bool                       _lastCharWasSpace{ false };
         core::RichText             _clipboard;       // last copy, with formatting
         std::u16string             _clipboardPlain;  // what we put on the Windows clipboard for it
         bool                       _textInput{ false };  // ControlMap::AllowTextInput(true) is active
+        bool                       _noteWriting{ false };  // writing goes to the note laid on the book (BookNotes)
     };
 }

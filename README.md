@@ -10,7 +10,7 @@ Write in Skyrim's books, on the page itself. Full rewrite of Dynamic Book Framew
 - One DLL for Skyrim SE 1.5.97, AE 1.6.x / 1.7.x and VR
 
 ## Settings
-In game: **SKSE Menu Framework** (optional) > Dynamic Book Framework > Settings / Shortcuts. Changes apply
+In game: **SKSE Menu Framework** (optional) > Dynamic Book Framework > Settings / Shortcuts / Create a book. Changes apply
 at once and are saved to the ini.
 
 `Data/SKSE/Plugins/DynamicBookFramework.ini` (created on first run)

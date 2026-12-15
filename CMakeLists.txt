@@ -98,6 +98,13 @@ if(DEFINED OUTPUT_FOLDER)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_PDB_FILE:${PROJECT_NAME}>" "${DLL_FOLDER}/$<TARGET_PDB_FILE_NAME:${PROJECT_NAME}>"
         VERBATIM
     )
+    # data/: DynamicBookFramework.esp (tools/makeesp/make_esp.py) and the Open Animation Replacer
+    # reading/writing configs (docs/Design.md 10n)
+    add_custom_command(
+        TARGET "${PROJECT_NAME}" POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${PROJECT_SOURCE_DIR}/data" "${OUTPUT_FOLDER}"
+        VERBATIM
+    )
     # Our book.swf (built by swf/build-swf.ps1) replaces the vanilla one through the mod folder;
     # the BSA stays untouched.
     if(EXISTS "${PROJECT_SOURCE_DIR}/dist/Interface/book.swf")

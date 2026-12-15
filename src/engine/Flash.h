@@ -18,6 +18,11 @@ namespace engine::Flash
 
     // Book pulls GetSlotText(i) for the 4 render-target slots.
     void RefreshSlots(RE::GFxMovieView* a_movie);
+    // Page pictures (API v3). a_marks: "x,y,w,h,code;..." in the picture's pixels.
+    bool ShowPicture(RE::GFxMovieView* a_movie, std::size_t a_slot, const std::string& a_image, float a_width, float a_height,
+        const std::string& a_marks, const std::string& a_font, std::uint32_t a_color, bool a_backdrop);
+    bool HidePicture(RE::GFxMovieView* a_movie, int a_slot);  // -1: all
+    bool HasPicture(RE::GFxMovieView* a_movie, std::size_t a_slot);
 
     // Makes slot a_slot an input field with the caret at a_caretChars (Flash characters).
     // a_pageChars = characters of the page (Flash may hold one more: the paragraph it closes).
@@ -55,6 +60,13 @@ namespace engine::Flash
     void SetFocus(RE::GFxMovieView* a_movie, bool a_focus);
     void SendKey(RE::GFxMovieView* a_movie, RE::GFxKey::Code a_key, bool a_down);
     void SendChar(RE::GFxMovieView* a_movie, std::uint32_t a_char);
+
+    // Mouse: the caret position (Flash characters) nearest to a point of slot a_slot's page, the point
+    // given as 0..1 across the page's text field. a_log: write the coordinates (calibration).
+    std::optional<std::size_t> CharAtPoint(RE::GFxMovieView* a_movie, std::size_t a_slot, float a_u, float a_v, bool a_log,
+        bool a_charUnder = false);  // a_charUnder: the character under the point, not the nearest caret
+    void                       SelectRange(RE::GFxMovieView* a_movie, std::size_t a_anchor, std::size_t a_caret);  // edit field
+    void                       SelectWord(RE::GFxMovieView* a_movie, std::size_t a_at);                         // edit field
 
     // GFxValue string (UTF-8 or wide) -> UTF-16.
     std::u16string ToU16(const RE::GFxValue& a_value);

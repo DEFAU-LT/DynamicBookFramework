@@ -1,0 +1,25 @@
+They say a traveler's greatest asset is a sharp blade, but I've found a sharper mind to be more useful.
+This land does not give up its secrets easily, nor does it suffer fools. These pages will be my memory, a ledger of debts owed and lessons learned.
+May they serve me well, for I do not intend to learn the same lesson twice.
+So what's waiting for me out there ? 
+[bookmark1]
+i just woke up...what is this ? am i in a prison cell It's quite, earie and disolate, i think..i think i can hear wispers, there is someone out there behind these bars,
+not to mention this strange lights coming from the statue, i think it's Mara if i am not mistaking, i don't know what more wierd, the statue being here in a prison cell or strange pulling desire i feel to touch it.
+is it enchanted ? what would heppen if i come closer ?
+what is heppening in this place...enter is working corectly !
+;;SAVE_BLOCK ID="Save1_AAAA1111_0_54657374_Whiterun_000010_20260101120000_1_1" TIMELINE="2026-01-01_12-00-00" PARENT="";;
+CHAIN-1 (Save1): first entry, <b>bold</b> and <i>italic</i> from 1.x.
+;;END_SAVE_DATA;;
+[bookmark2]
+;;SAVE_BLOCK ID="Save2_AAAA1111_0_54657374_Whiterun_000011_20260101130000_1_1" TIMELINE="2026-01-01_13-00-00" PARENT="Save1_AAAA1111_0_54657374_Whiterun_000010_20260101120000_1_1";;
+CHAIN-2 (Save2): second entry, after bookmark 2.
+;;END_SAVE_DATA;;
+;;SAVE_BLOCK ID="Save4_AAAA1111_0_54657374_Helgen_000013_20260101150000_1_1" TIMELINE="2026-01-01_15-00-00" PARENT="Save1_AAAA1111_0_54657374_Whiterun_000010_20260101120000_1_1";;
+BRANCH (Save4): must appear ONLY when importing Save4, never with Save3.
+;;END_SAVE_DATA;;
+;;SAVE_BLOCK ID="Save3_AAAA1111_0_54657374_Riverwood_000012_20260101140000_1_1" TIMELINE="2026-01-01_14-00-00" PARENT="Save2_AAAA1111_0_54657374_Whiterun_000011_20260101130000_1_1";;
+CHAIN-3 (Save3): third entry, the newest.
+;;END_SAVE_DATA;;
+;;SAVE_BLOCK ID="Save1_BBBB2222_0_4F74686572_Solitude_000001_20260102100000_1_1" TIMELINE="2026-01-02_10-00-00" PARENT="";;
+OTHER CHARACTER: must never appear for AAAA1111 saves.
+;;END_SAVE_DATA;;

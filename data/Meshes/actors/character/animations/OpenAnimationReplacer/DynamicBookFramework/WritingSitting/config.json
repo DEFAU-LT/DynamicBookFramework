@@ -1,0 +1,40 @@
+{
+    "name": "Writing, sitting",
+    "description": "Replaced by Reading / Writing (Offset Movement Animation): delete this folder. Writing mode: at a table, the vanilla table-writing idle; in a chair with no table, the book held open (a copy of idlechairbook_read under the same file name: vanilla has no seated lap-writing clip).",
+    "priority": 9103,
+    "interruptible": true,
+    "conditions": [
+        {
+            "condition": "IsActorBase",
+            "requiredVersion": "1.0.0.0",
+            "Actor base": {
+                "pluginName": "Skyrim.esm",
+                "formID": "7"
+            }
+        },
+        {
+            "condition": "CompareValues",
+            "requiredVersion": "1.0.0.0",
+            "Value A": {
+                "form": {
+                    "pluginName": "DynamicBookFramework.esp",
+                    "formID": "800"
+                }
+            },
+            "Comparison": "==",
+            "Value B": {
+                "value": 2.0
+            }
+        },
+        {
+            "condition": "SitSleepState",
+            "requiredVersion": "2.1.0.0",
+            "negated": false,
+            "Comparison": "==",
+            "Sit/Sleep state": {
+                "value": 3.0
+            }
+        }
+    ],
+    "disabled": true
+}

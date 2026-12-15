@@ -1,9 +1,12 @@
 """Generate bold / italic copies of Skyrim's book fonts for book.swf.
 
     python make_book_fonts.py <fonts_en.swf> <out BookFonts.swf> [preview.png]
+    python make_book_fonts.py --books <swf>:<font> --handwritten <swf>:<font> <out> [preview.png]
 
 Reads SkyrimBooks_Gaelic and SkyrimBooks_Handwritten_Bold (DefineFont3) from the vanilla
-fonts_en.swf (Skyrim - Interface.bsa) and writes a small SWF holding, for each:
+fonts_en.swf (Skyrim - Interface.bsa), or with --books / --handwritten the fonts a UI overhaul maps
+$SkyrimBooks / $HandwrittenFont to in its fontconfig.txt (DefineFont2 or 3, from its own font swf):
+the book.swf built with that file is the overhaul's patch. It writes a small SWF holding, for each:
     Normal, Bold, Italic, BoldItalic
 named DBF_Books / DBF_Handwritten. SwfSplice adds these tags to book.swf.
 
@@ -294,7 +297,16 @@ def read_swf_tags(path):
             break
 
 
-def parse_font(tag):
+def scale_contours(contours, k):
+    out = []
+    for start, segs in contours:
+        out.append([(start[0] * k, start[1] * k), [(seg[0],) + tuple(v * k for v in seg[1:]) for seg in segs]])
+    return out
+
+
+def parse_font(tag, units=20):
+    """A DefineFont3 (units 20: 1024 * 20 per em) or DefineFont2 (units 1: 1024 per em) as DefineFont3."""
+    k = 20 // units
     flags, lang, name_len = tag[2], tag[3], tag[4]
     name = tag[5:5 + name_len].rstrip(b"\0").decode("latin-1")
     p = 5 + name_len
@@ -308,15 +320,19 @@ def parse_font(tag):
     shapes = []
     for i in range(n):
         end = offsets[i + 1] if i + 1 < n else code_off
-        shapes.append(parse_shape(tag[table + offsets[i]:table + end]))
+        shape = parse_shape(tag[table + offsets[i]:table + end])
+        shapes.append(scale_contours(shape, k) if k != 1 else shape)
     p = table + code_off
+    if not flags & 0x04:
+        raise ValueError("%s: narrow character codes are not supported" % name)
     codes = list(struct.unpack_from("<%dH" % n, tag, p))
     p += 2 * n
     font = {"flags": flags, "lang": lang, "name": name, "shapes": shapes, "codes": codes}
     if flags & 0x80:
-        font["ascent"], font["descent"], font["leading"] = struct.unpack_from("<HHh", tag, p)
+        ascent, descent, leading = struct.unpack_from("<HHh", tag, p)
+        font["ascent"], font["descent"], font["leading"] = ascent * k, descent * k, leading * k
         p += 6
-        font["advances"] = list(struct.unpack_from("<%dh" % n, tag, p))
+        font["advances"] = [a * k for a in struct.unpack_from("<%dh" % n, tag, p)]
         p += 2 * n
         r = BitReader(tag, p)
         for _ in range(n):  # skip bounds, we recompute them
@@ -326,7 +342,10 @@ def parse_font(tag):
             r.align()
         p = r.byte
         kcount = struct.unpack_from("<H", tag, p)[0]
-        font["kerning"] = tag[p:p + 2 + kcount * 6]  # wide codes: u16 code1, u16 code2, s16 adjust
+        pairs = [struct.unpack_from("<HHh", tag, p + 2 + i * 6) for i in range(kcount)]  # wide codes
+        font["kerning"] = struct.pack("<H", kcount) + b"".join(struct.pack("<HHh", a, b, adj * k) for a, b, adj in pairs)
+    else:
+        raise ValueError("%s has no layout (advances): not usable as a book font" % name)
     return font
 
 
@@ -423,21 +442,46 @@ def preview(path, fonts):
     ImageChops.invert(img.convert("L")).save(path)
 
 
-def main(fonts_en, out_path, preview_path=None):
-    sources = {}
-    for code, t in read_swf_tags(fonts_en):
-        if code == 75 and t[5:5 + t[4]].rstrip(b"\0").decode("latin-1") in dict(SOURCES):
-            f = parse_font(t)
-            if not (f["flags"] & 0x03):
-                sources[f["name"]] = f
+def load_fonts(wanted):
+    """wanted: {(swf path, font name)} -> {(swf path, font name): font} (Normal style only)."""
+    found = {}
+    for path in {p for p, _ in wanted}:
+        for code, t in read_swf_tags(path):
+            if code in (48, 75):
+                name = t[5:5 + t[4]].rstrip(b"\0").decode("latin-1")
+                if (path, name) in wanted and not (t[2] & 0x03):
+                    found[(path, name)] = parse_font(t, units=20 if code == 75 else 1)
+    missing = [w for w in wanted if w not in found]
+    if missing:
+        raise SystemExit("font not found (Normal style): %s" % ", ".join("%s in %s" % (n, p) for p, n in missing))
+    return found
+
+
+def main(argv):
+    sources, rest, i = {}, [], 0
+    while i < len(argv):
+        if argv[i] in ("--books", "--handwritten"):
+            path, _, name = argv[i + 1].rpartition(":")
+            sources["DBF_Books" if argv[i] == "--books" else "DBF_Handwritten"] = (path, name)
+            i += 2
+        else:
+            rest.append(argv[i])
+            i += 1
+    if len(sources) not in (0, 2) or not (1 <= len(rest) - (0 if sources else 1) <= 2):
+        raise SystemExit(__doc__)
+    if not sources:  # vanilla: both from fonts_en.swf
+        fonts_en = rest.pop(0)
+        sources = {new: (fonts_en, src) for src, new in SOURCES}
+    out_path, preview_path = rest[0], rest[1] if len(rest) > 1 else None
+    loaded = load_fonts(set(sources.values()))
     tags, previews, font_id = [], [], 1
-    for src_name, new_name in SOURCES:
-        src = sources[src_name]
+    for new_name in ("DBF_Books", "DBF_Handwritten"):
+        src = loaded[sources[new_name]]
         for bold, italic, label in ((False, False, "Normal"), (True, False, "Bold"), (False, True, "Italic"), (True, True, "BoldItalic")):
             payload, shapes = build_font(font_id, new_name, src, bold, italic)
             tags.append(tag(75, payload))
             previews.append(("%s %s" % (new_name, label), dict(src, shapes=shapes, advances=[a + (round(BOLD) if bold else 0) for a in src["advances"]])))
-            print("%s %-10s %d glyphs, %d bytes" % (new_name, label, len(shapes), len(payload)))
+            print("%s %-10s from %-28s %d glyphs, %d bytes" % (new_name, label, src["name"], len(shapes), len(payload)))
             font_id += 1
     write_swf(out_path, tags)
     print("wrote", out_path)
@@ -447,4 +491,4 @@ def main(fonts_en, out_path, preview_path=None):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    main(sys.argv[1:])
