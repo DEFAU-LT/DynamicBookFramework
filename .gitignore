@@ -32,3 +32,16 @@ build-swf.log
 
 # built swf (swf/build-swf.ps1)
 dist/
+
+# python caches
+__pycache__/
+
+# personal notes (kept on this PC, not published)
+CLAUDE.md
+docs/Ideas.md
+docs/PreviousAttempts.md
+docs/Spike.md
+include/DynamicBookFrameworkAPI.zip
+
+# design notes (kept on this PC, not published)
+docs/
