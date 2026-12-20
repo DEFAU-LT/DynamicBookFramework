@@ -63,9 +63,29 @@ Use a different location with the `COMMONLIB_SSE_FOLDER` environment variable.
 ├── tests/                  unit tests for src/core
 ├── tools/addrlib.py        Address Library lookups (ID <-> address)
 ├── tools/ghidra/           Ghidra labelling script + CommonLib ID/name table
-├── scripts/setup.ps1       dev environment + GhidraMCP setup
-└── CLAUDE.md               conventions + RE workflow for Claude
+└── scripts/setup.ps1       dev environment + GhidraMCP setup
 ```
 
 ## License
-[MIT](LICENSE). CommonLibSSE-NG is GPL-3.0-or-later with the exceptions in its `EXCEPTIONS.md`.
+
+Dynamic Book Framework
+Copyright (C) 2026 DEFAU7LT
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+The full text is in [LICENSE](LICENSE).
+
+Built with [CommonLibSSE-NG](https://github.com/alandtse/CommonLibSSE-NG) (GPL-3.0-or-later with its Modding
+Exception and GPL-3.0 Linking Exception). `external/SKSEMenuFramework/SKSEMenuFramework.h` is LGPL-2.1
+(its own LICENSE is beside it).
