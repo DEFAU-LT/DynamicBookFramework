@@ -17,7 +17,8 @@ namespace engine::BookMouse
         constexpr float         kDoubleClickSlop = 0.01f;  // of the screen
 
         std::atomic<std::int64_t> g_lastPress{ 0 };  // Clock ticks
-        std::atomic<std::int64_t> g_lastNotesPress{ 0 };  // a press that was for the notes (Shift, or sending one away)
+        std::atomic<std::int64_t> g_lastNotesPress{ 0 };
+        std::atomic<std::int64_t> g_lastWheel{ 0 };  // a press that was for the notes (Shift, or sending one away)
         std::atomic<bool>         g_dragQueued{ false };
         std::atomic<bool>         g_cursorShown{ false };
         bool                      g_held{ false };  // input thread only
@@ -81,7 +82,16 @@ namespace engine::BookMouse
         }
         const auto code = button->GetIDCode();
         if (code != kLeftButton && code != kRightButton) {
+            g_lastWheel = Clock::now().time_since_epoch().count();
             return false;  // the wheel
+        }
+        if (button->IsDown() && Addons::OverOverlay()) {
+            // on an add-on's interface (API v9): its movie has the click; no writing, no page turn
+            g_lastNotesPress = Clock::now().time_since_epoch().count();
+            if (Settings::Get().debug) {
+                logger::info("mouse: press on an add-on's interface");
+            }
+            return true;
         }
         if (button->IsDown()) {
             g_lastPress = Clock::now().time_since_epoch().count();
@@ -112,6 +122,12 @@ namespace engine::BookMouse
     {
         const auto last = Clock::time_point(Clock::duration(g_lastNotesPress.load()));
         return Clock::now() - last < 500ms;
+    }
+
+    bool FromWheel()
+    {
+        const auto last = Clock::time_point(Clock::duration(g_lastWheel.load()));
+        return Clock::now() - last < 200ms;
     }
 
     bool FromOurPress()

@@ -123,7 +123,8 @@ namespace engine::Flash
         if (!looksRight) {
             return;
         }
-        std::string tag = "<img src='" + a_src + "'>";  // the function edits the text (quotes)
+        // the function edits the text (quotes); a name with an apostrophe would end a '...' value early
+        std::string tag = a_src.find('\'') == std::string::npos ? "<img src='" + a_src + "'>" : "<img src=\"" + a_src + "\">";
         using func_t = void(RE::BookMenu*, char*, std::uint32_t);
         static REL::Relocation<func_t> preload{ fn.address() };
         preload(menu.get(), tag.data(), static_cast<std::uint32_t>(tag.size()));
@@ -271,6 +272,16 @@ namespace engine::Flash
         arg.SetString(a_kind);
         RE::GFxValue result;
         Call(a_movie, "ToggleFormat", &result, &arg, 1);
+    }
+
+    bool SetFormat(RE::GFxMovieView* a_movie, const char* a_kind, const char* a_value)
+    {
+        RE::GFxValue args[2];
+        args[0].SetString(a_kind);
+        args[1].SetString(a_value);
+        RE::GFxValue result;
+        Call(a_movie, "SetFormat", &result, args, 2);
+        return result.IsBool() && result.GetBool();
     }
 
     void InsertParagraph(RE::GFxMovieView* a_movie)

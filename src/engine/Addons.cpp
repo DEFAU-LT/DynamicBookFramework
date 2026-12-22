@@ -1,5 +1,7 @@
 #include "engine/Addons.h"
 
+#include "engine/BookScene.h"
+
 namespace engine::Addons
 {
     namespace
@@ -7,6 +9,12 @@ namespace engine::Addons
         std::mutex                 g_lock;
         std::vector<IBookAddon*>   g_addons;
         std::atomic<IBookAddon*>   g_writer{ nullptr };  // the add-on whose edit is open
+
+        std::mutex                 g_overlayLock;
+        DBF_API::OverlayHitTest    g_overlayTest{ nullptr };
+        void*                      g_overlayUser{ nullptr };
+        std::atomic<bool>          g_keyCapture{ false };
+        std::atomic<bool>          g_wheelCapture{ false };
 
         std::vector<IBookAddon*> All()
         {
@@ -36,6 +44,8 @@ namespace engine::Addons
     void OnBookClosed()
     {
         g_writer = nullptr;
+        SetKeyCapture(false);
+        SetWheelCapture(false);
         for (auto* a : All()) {
             a->OnBookClosed();
         }
@@ -198,4 +208,46 @@ namespace engine::Addons
         auto* a = g_writer.load();
         return a && a->IsWriting();
     }
+
+    void SetOverlayHitTest(DBF_API::OverlayHitTest a_test, void* a_user)
+    {
+        std::scoped_lock lock(g_overlayLock);
+        g_overlayTest = a_test;
+        g_overlayUser = a_user;
+        logger::info("Add-on interface hit test {}", a_test ? "set" : "removed");
+    }
+
+    bool OverOverlay()
+    {
+        DBF_API::OverlayHitTest test;
+        void*                   user;
+        {
+            std::scoped_lock lock(g_overlayLock);
+            test = g_overlayTest;
+            user = g_overlayUser;
+        }
+        if (!test) {
+            return false;
+        }
+        const auto cursor = BookScene::Cursor();
+        return cursor && test(cursor->first, cursor->second, user);
+    }
+
+    void SetKeyCapture(bool a_capture)
+    {
+        if (g_keyCapture.exchange(a_capture) != a_capture) {
+            logger::info("Keys {} an add-on", a_capture ? "go to" : "no longer go to");
+        }
+    }
+
+    bool KeyCaptured() { return g_keyCapture.load(); }
+
+    void SetWheelCapture(bool a_capture)
+    {
+        if (g_wheelCapture.exchange(a_capture) != a_capture) {
+            logger::info("The mouse wheel {} an add-on", a_capture ? "goes to" : "no longer goes to");
+        }
+    }
+
+    bool WheelCaptured() { return g_wheelCapture.load(); }
 }

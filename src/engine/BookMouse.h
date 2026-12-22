@@ -16,6 +16,7 @@ namespace engine::BookMouse
     [[nodiscard]] bool FromOurPress();
     // ... from a press for the book notes (Shift+click, or a click sending a note away): no page turn
     [[nodiscard]] bool FromNotesPress();
+    [[nodiscard]] bool FromWheel();  // the wheel turned just now (its page turn is dropped while an add-on has it)
 
     // Book Menu opened / closed: show the cursor (bMouse) / hide it again
     void OnMenuShow(RE::IMenu* a_menu);

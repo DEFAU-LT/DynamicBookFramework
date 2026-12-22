@@ -28,7 +28,7 @@
 
 namespace DBF_API
 {
-    inline constexpr std::uint32_t kVersion = 8;  // 2: KeepFillHints, 3: page pictures, 4: book codex, 5: marks with their own fonts, 6: SetBookCodex2, 7: picture layers, 8: book menu add-ons
+    inline constexpr std::uint32_t kVersion = 10;  // 10: PickPage, PageForSlot (drawing on pages), 2: KeepFillHints, 3: page pictures, 4: book codex, 5: marks with their own fonts, 6: SetBookCodex2, 7: picture layers, 8: book menu add-ons, 9: add-on interfaces on the menu, formats from add-ons
     inline constexpr const char*   kPluginName = "DynamicBookFramework";
     inline constexpr std::uint32_t kRequestMessage = 0x44424632;  // 'DBF2'
 
@@ -98,6 +98,22 @@ namespace DBF_API
     // "DBF_BookOpened", "DBF_BookClosed", "DBF_WritingStarted", "DBF_WritingStopped",
     // "DBF_BookChanged", "DBF_BookmarksChanged", "DBF_FillEnter", "DBF_FillDone" (sender: the book).
     using Listener = void (*)(Event a_event, std::uint32_t a_book, void* a_user);
+
+    // Version 9: the cursor (a_x, a_y: 0-1 of the screen, from the top left) is over an add-on's own
+    // interface on the book menu. Called on ANY THREAD (input and UI): keep it quick, lock what it reads.
+    using OverlayHitTest = bool (*)(float a_x, float a_y, void* a_user);
+
+    // Version 10: a point of the open book's pages (PickPage).
+    struct PagePoint
+    {
+        std::int32_t side{ -1 };   // 0 left page, 1 right page (a note: 0)
+        std::int32_t slot{ -1 };   // the page image (0-3) showing that side: the page movie's
+                                   // BookMenu.BookMenuInstance.Slots[slot] (a clip; its PageTextField is the text)
+        float        u{ 0 }, v{ 0 };    // 0-1 across the page's render target
+        float        fx{ 0 }, fy{ 0 };  // across the text area: 0-1 is the text field (Slots[slot] at x = fx *
+                                        // PageTextField._width, y = fy * BookMenuInstance.iMaxPageHeight); beyond: the margins
+        bool         inText{ false };   // inside the text area
+    };
 
     // Version 8: a book menu add-on (e.g. Side Notes: notes and codices laid on any book). Implemented by the
     // add-on, registered once (RegisterAddon, at kPostLoad or later); the framework calls it from the book
@@ -315,6 +331,38 @@ namespace DBF_API
         // FormIDs of this game; taken once (the framework forgets them). Returns how many pairs there are;
         // a_pairs nullptr: only counts them (nothing taken).
         virtual std::size_t TakeLegacyNotePins(std::uint32_t* a_pairs, std::size_t a_maxPairs) = 0;
+
+        // --- version 9 ---------------------------------------------------------------------------
+        // An add-on with its own interface on the book menu (e.g. Extended Book Menu: a movie loaded into
+        // the menu's). While a_test says the cursor is over it, mouse presses there neither write nor turn
+        // pages, and the menu's movie gets the mouse (also while writing). nullptr: none. ANY THREAD.
+        virtual void SetOverlayHitTest(OverlayHitTest a_test, void* a_user) = 0;
+        // true: keys and the menu's user events are kept from the book and the menu (the add-on reads the
+        // keyboard with its own input sink, e.g. while one of its text fields has focus). Reset when the
+        // book closes. ANY THREAD.
+        virtual void SetKeyCapture(bool a_capture) = 0;
+        // While writing (false otherwise), on the selection or, with none, on what is typed next:
+        //   "font" a font name ("$HandwrittenFont", "$SkyrimBooks"...), "size" points, "color" RRGGBB,
+        //   "align" left / center / right / justify (the paragraph),
+        //   "bold" / "italic" / "underline" / "cross" / "black" (a_value ignored: toggles).
+        // MAIN/UI THREAD.
+        virtual bool ApplyFormat(const char* a_kind, const char* a_value) = 0;
+        // While writing: book HTML put in at the caret (an <img src width height>, text...); "[pagebreak]"
+        // starts a new page there. MAIN/UI THREAD.
+        virtual bool InsertHtml(const char* a_html) = 0;
+        virtual bool Undo() = 0;  // while writing; MAIN/UI THREAD
+        virtual bool Redo() = 0;
+
+        // --- version 10 --------------------------------------------------------------------------
+        // What page of the open book is under a screen point (a_x, a_y: 0-1 from the top left; a_x < 0: the
+        // mouse cursor), and where on it: for drawing on pages. False: no page there. MAIN/UI THREAD.
+        virtual bool PickPage(float a_x, float a_y, PagePoint* a_out) = 0;
+        // The page of the book (0 = the first) a page image (0-3) shows now, also the spare ones the page
+        // turn shows; -1: none (empty, or an add-on's picture or note in it). MAIN/UI THREAD.
+        [[nodiscard]] virtual std::int32_t PageForSlot(std::int32_t a_slot) const = 0;
+        // true: the mouse wheel turns no pages (an add-on uses it, e.g. a drawing tool's brush size; read the
+        // wheel with your own input sink). Reset when the book closes. ANY THREAD.
+        virtual void SetWheelCapture(bool a_capture) = 0;
 
     protected:
         ~IFramework1() = default;

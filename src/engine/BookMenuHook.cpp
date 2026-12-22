@@ -63,9 +63,23 @@ namespace engine::BookMenuHook
                     break;
 
                 case Type::kUserEvent:
+                    // an add-on reads the keys itself (its text field has focus...): the menu sees none
+                    if (Addons::KeyCaptured()) {
+                        if (Settings::Get().debug) {
+                            logger::info("user event '{}' kept for an add-on", UserEventName(a_msg));
+                        }
+                        return Result::kHandled;
+                    }
                     // our own page turns (caret moved to a page that is not on screen) go through
                     if (a_msg.data && session.ConsumeOwnTurnEvent(static_cast<const RE::BSUIMessageData*>(a_msg.data)->fixedStr)) {
                         break;
+                    }
+                    // an add-on has the wheel (a drawing tool's brush size): its turns are not page turns
+                    if (Addons::WheelCaptured() && BookMouse::FromWheel()) {
+                        if (Settings::Get().debug) {
+                            logger::info("user event '{}' from the wheel: kept for an add-on", UserEventName(a_msg));
+                        }
+                        return Result::kHandled;
                     }
                     // a click for the book notes turns no page (the game maps the mouse buttons to Prev/NextPage)
                     if (const auto* events = RE::UserEvents::GetSingleton(); events && a_msg.data && BookMouse::FromNotesPress()) {
@@ -74,10 +88,15 @@ namespace engine::BookMenuHook
                             return Result::kHandled;
                         }
                     }
-                    // the game's mouse page turns: the mouse is ours (clicks write; pages turn with the keys)
+                    // the game's mouse page turns: the mouse is ours (clicks write; pages turn with the keys).
+                    // The mouse buttons come as LeftEquip / RightEquip or as PrevPage / NextPage
+                    // (depending on the control map), so all four are dropped right after our press.
                     if (const auto* events = RE::UserEvents::GetSingleton(); events && a_msg.data && BookMouse::FromOurPress()) {
                         const auto& name = static_cast<const RE::BSUIMessageData*>(a_msg.data)->fixedStr;
-                        if (name == events->leftEquip || name == events->rightEquip) {
+                        if (name == events->leftEquip || name == events->rightEquip || name == events->prevPage || name == events->nextPage) {
+                            if (Settings::Get().debug) {
+                                logger::info("user event '{}' after a click: no page turn", name.c_str());
+                            }
                             return Result::kHandled;
                         }
                     }
@@ -104,6 +123,25 @@ namespace engine::BookMenuHook
                     break;
 
                 case Type::kScaleformEvent:
+                    {
+                        // an add-on's interface on the menu (API v9) gets the mouse, also while writing:
+                        // every move (its hover states), presses and the wheel over it
+                        const auto* data = static_cast<const RE::BSUIScaleformData*>(a_msg.data);
+                        const auto* event = data ? data->scaleformEvent : nullptr;
+                        using EventType = RE::GFxEvent::EventType;
+                        const auto kind = event ? event->type.get() : EventType::kNone;
+                        const bool mouse = kind == EventType::kMouseMove || kind == EventType::kMouseDown || kind == EventType::kMouseUp ||
+                                           kind == EventType::kMouseWheel;
+                        if (mouse && (kind == EventType::kMouseMove || Addons::OverOverlay())) {
+                            break;
+                        }
+                        if (kind == EventType::kMouseWheel && Addons::WheelCaptured()) {
+                            return Result::kHandled;  // the wheel is an add-on's
+                        }
+                        if (!mouse && Addons::KeyCaptured()) {
+                            return Result::kHandled;
+                        }
+                    }
                     // Keyboard reaches the edit field through our input sink, never through the menu.
                     if (session.IsCapturingInput() || FillSession::IsActive()) {
                         return Result::kHandled;

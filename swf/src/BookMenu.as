@@ -43,6 +43,11 @@ class BookMenu extends MovieClip
 	var iEditSlot: Number;
 	var iEditExtra: Number;  // characters Flash adds after the page text (the paragraph it closes)
 	var iAnchor: Number;     // fixed end of a Shift selection, -1 = none
+	var iSelBegin: Number = -1;  // the last selection seen while writing (a click on an add-on's
+	var iSelEnd: Number = -1;    // format bar takes the focus away from the page: SetFormat uses this)
+	var iCheckAt: Number = -1;   // a character just formatted: watched for a second (log)
+	var strCheck: String;
+	var iCheckFrames: Number = 0;
 	var bEditInk: Boolean;   // the page being edited has crossed / blacked out text
 	var bBooksCopies: Boolean;        // bold/italic use DBF_Books (vanilla book font active)
 	var bHandwrittenCopies: Boolean;  // bold/italic use DBF_Handwritten
@@ -210,7 +215,76 @@ class BookMenu extends MovieClip
 		tf.onScroller = function(changedField: TextField): Void { if (changedField.scroll != 1) changedField.scroll = 1; };
 		Selection.setFocus(tf);
 		Selection.setSelection(Math.min(aiCaret, RealLength(tf)), Math.min(aiCaret, RealLength(tf)));
+		iSelBegin = iSelEnd = Math.min(aiCaret, RealLength(tf));
+		var watch: MovieClip = this.createEmptyMovieClip("dbfSelectionWatch", 9990);
+		watch.onEnterFrame = function(): Void { menu.WatchSelection(); };
 		return true;
+	}
+
+	// every frame while writing: remember the selection (it is gone once the focus leaves the page)
+	function WatchSelection(): Void
+	{
+		if (iEditSlot < 0)
+			return;
+		if (iCheckAt >= 0) {
+			// does what was just formatted stay so? (something redrawing the page would undo it)
+			var strNow: String = DescribeFormat(Slots[iEditSlot].PageTextField, iCheckAt);
+			if (strNow != strCheck) {
+				Log("format check: character " + iCheckAt + " changed " + iCheckFrames + " frames after formatting: " + strCheck + " -> " + strNow);
+				iCheckAt = -1;
+			} else if (++iCheckFrames >= 60) {
+				Log("format check: character " + iCheckAt + " still " + strNow + " a second later");
+				iCheckAt = -1;
+			}
+		}
+		var iBegin: Number = Selection.getBeginIndex();
+		if (iBegin >= 0) {
+			iSelBegin = iBegin;
+			iSelEnd = Selection.getEndIndex();
+		}
+	}
+
+	function DescribeFormat(tf: TextField, i: Number): String
+	{
+		if (i < 0 || i >= tf.length)
+			return "(no character " + i + ")";
+		var f: TextFormat = tf.getTextFormat(i, i + 1);
+		return "'" + tf.text.charAt(i) + "' font " + f.font + " size " + f.size + " color " + Number(f.color).toString(16) + (f.bold ? " bold" : "") +
+			(f.italic ? " italic" : "") + (f.underline ? " underline" : "") + (f.url != undefined && f.url != "" ? " " + f.url : "");
+	}
+
+	// after a format: what the first character now is, watched for a second
+	function ReportFormat(tf: TextField, astrWhat: String, iBegin: Number, iEnd: Number): Void
+	{
+		if (iEnd > iBegin) {
+			iCheckAt = iBegin;
+			strCheck = DescribeFormat(tf, iBegin);
+			iCheckFrames = 0;
+			Log("format " + astrWhat + " on characters " + iBegin + "-" + iEnd + ": now " + strCheck + " (field " + tf._name + ", embedFonts " +
+				tf.embedFonts + ", html " + tf.html + ")");
+		} else {
+			var f: TextFormat = tf.getNewTextFormat();
+			Log("format " + astrWhat + ": no selection, for what is typed next: font " + f.font + " size " + f.size + " color " + Number(f.color).toString(16) +
+				(f.bold ? " bold" : "") + (f.italic ? " italic" : ""));
+		}
+	}
+
+	// the selection to format: the live one, else the last one seen (the focus is given back to the page)
+	function FormatRange(tf: TextField): Array
+	{
+		var iBegin: Number = Selection.getBeginIndex();
+		var iEnd: Number = Selection.getEndIndex();
+		if (iBegin >= 0)
+			return [iBegin, iEnd];
+		if (iSelBegin < 0)
+			return [-1, -1];
+		var iReal: Number = RealLength(tf);
+		iBegin = Math.min(iSelBegin, iReal);
+		iEnd = Math.min(iSelEnd, iReal);
+		Selection.setFocus(tf);
+		Selection.setSelection(iBegin, iEnd);
+		Log("format: the page had lost the focus; the selection " + iBegin + "-" + iEnd + " was given back");
+		return [iBegin, iEnd];
 	}
 
 	// [htmlText, text, caret, extra, selectionBegin, selectionEnd] of the edited page
@@ -340,6 +414,8 @@ class BookMenu extends MovieClip
 		tf.scroll = 1;
 		Selection.setFocus(null);
 		iEditSlot = -1;
+		iSelBegin = iSelEnd = -1;
+		this["dbfSelectionWatch"].removeMovieClip();
 		return aResult;
 	}
 
@@ -541,8 +617,9 @@ class BookMenu extends MovieClip
 		if (iEditSlot < 0)
 			return;
 		var tf: TextField = Slots[iEditSlot].PageTextField;
-		var iBegin: Number = Selection.getBeginIndex();
-		var iEnd: Number = Selection.getEndIndex();
+		var aRange: Array = FormatRange(tf);
+		var iBegin: Number = aRange[0];
+		var iEnd: Number = aRange[1];
 		var bSelection: Boolean = iBegin >= 0 && iEnd > iBegin;
 		var current: TextFormat = bSelection ? tf.getTextFormat(iBegin, iEnd) : tf.getNewTextFormat();
 		var change: TextFormat = new TextFormat();
@@ -579,6 +656,7 @@ class BookMenu extends MovieClip
 				i = j;
 			}
 			Selection.setSelection(iBegin, iEnd);
+			ReportFormat(tf, astrKind, iBegin, iEnd);
 		} else {
 			var typing: TextFormat = tf.getNewTextFormat();
 			if (change.bold != undefined) typing.bold = change.bold;
@@ -588,8 +666,81 @@ class BookMenu extends MovieClip
 			if (bStyleOn)
 				typing.font = StyledFont(typing.font);
 			tf.setNewTextFormat(typing);
+			ReportFormat(tf, astrKind, -1, -1);
 		}
 		OnFieldChanged(tf);  // bold or another font can make the page overflow
+	}
+
+	// API v9 (an add-on's format bar): font / size / color / align on the selection, else on what is
+	// typed next (align: the caret's paragraph); the toggles go to ToggleFormat. true: applied.
+	function SetFormat(astrKind: String, astrValue: String): Boolean
+	{
+		if (iEditSlot < 0)
+			return false;
+		if (astrKind == "bold" || astrKind == "italic" || astrKind == "underline" || astrKind == "cross" || astrKind == "black") {
+			ToggleFormat(astrKind);
+			return true;
+		}
+		var tf: TextField = Slots[iEditSlot].PageTextField;
+		var change: TextFormat = new TextFormat();
+		if (astrKind == "font")
+			change.font = astrValue;
+		else if (astrKind == "size") {
+			var nSize: Number = Number(astrValue);
+			if (isNaN(nSize) || nSize < 6 || nSize > 96)
+				return false;
+			change.size = nSize;
+		} else if (astrKind == "color") {
+			var nColor: Number = parseInt(astrValue, 16);
+			if (isNaN(nColor))
+				return false;
+			change.color = nColor;
+		} else if (astrKind == "align") {
+			if (astrValue != "left" && astrValue != "center" && astrValue != "right" && astrValue != "justify")
+				return false;
+			change.align = astrValue;
+		} else
+			return false;
+
+		var aRange: Array = FormatRange(tf);
+		var iBegin: Number = aRange[0];
+		var iEnd: Number = aRange[1];
+		if (iBegin < 0)
+			iBegin = iEnd = tf.text.length;
+		if (iEnd > iBegin) {
+			if (change.font != undefined) {
+				// a bold / italic run keeps its styled copy of the font it gets
+				var i: Number = iBegin;
+				while (i < iEnd) {
+					var run: TextFormat = tf.getTextFormat(i, i + 1);
+					var j: Number = i + 1;
+					while (j < iEnd && tf.getTextFormat(j, j + 1).font == run.font)
+						j++;
+					var runChange: TextFormat = new TextFormat();
+					runChange.font = (run.bold == true || run.italic == true) ? StyledFont(astrValue) : astrValue;
+					tf.setTextFormat(i, j, runChange);
+					i = j;
+				}
+			} else
+				tf.setTextFormat(iBegin, iEnd, change);
+			Selection.setSelection(iBegin, iEnd);
+		} else {
+			if (change.align != undefined && tf.length > 0) {
+				// the caret's paragraph
+				var iAt: Number = Math.min(iBegin, tf.length - 1);
+				tf.setTextFormat(iAt, iAt + 1, change);
+				Selection.setSelection(iBegin, iBegin);
+			}
+			var typing: TextFormat = tf.getNewTextFormat();
+			if (change.font != undefined) typing.font = (typing.bold == true || typing.italic == true) ? StyledFont(astrValue) : astrValue;
+			if (change.size != undefined) typing.size = change.size;
+			if (change.color != undefined) typing.color = change.color;
+			if (change.align != undefined) typing.align = change.align;
+			tf.setNewTextFormat(typing);
+		}
+		ReportFormat(tf, astrKind + "=" + astrValue, iBegin, iEnd);
+		OnFieldChanged(tf);  // a bigger size or another font can make the page overflow
+		return true;
 	}
 
 	// The font that has bold / italic copies for a vanilla book font (when they are in use).
@@ -669,8 +820,11 @@ class BookMenu extends MovieClip
 			last = tf.getCharBoundaries(--aiTo - 1);
 		if (first == undefined || last == undefined)
 			return;
-		var x0: Number = tf._x + first.x;
-		var x1: Number = tf._x + last.x + last.width;
+		// centred / right-aligned lines: Scaleform gives the character boxes as if the line were
+		// left-aligned (the ink was drawn left of the words); moved to where the words are
+		var shift: Number = AlignShift(tf, LineOfChar(tf, aiFrom));
+		var x0: Number = tf._x + first.x + shift;
+		var x1: Number = tf._x + last.x + last.width + shift;
 		var top: Number = tf._y + Math.min(first.y, last.y);
 		var h: Number = Math.max(first.height, last.height);
 		if (x1 <= x0 || h <= 0)
@@ -692,6 +846,29 @@ class BookMenu extends MovieClip
 				ink.lineTo(x1 + 2, y + Jitter(++n) * h * 0.08);
 			}
 		}
+	}
+
+	// How far a line's characters really are from where getCharBoundaries puts them: 0 for a left-aligned
+	// line, or when the boxes already follow the alignment (then the first character is where the
+	// alignment puts it).
+	function AlignShift(tf: TextField, aiLine: Number): Number
+	{
+		var iStart: Number = tf.getLineOffset(aiLine);
+		var strAlign: String = tf.getTextFormat(iStart, iStart + 1).align;
+		if (strAlign != "center" && strAlign != "right")
+			return 0;
+		var iEnd: Number = LineEnd(tf, aiLine) - 1;  // the last character of the line (its newline excluded)
+		while (iEnd > iStart && (tf.text.charCodeAt(iEnd) == 13 || tf.text.charCodeAt(iEnd) == 32))
+			iEnd--;
+		var first: Object = tf.getCharBoundaries(iStart);
+		var last: Object = tf.getCharBoundaries(iEnd);
+		if (first == undefined || last == undefined)
+			return 0;
+		var iWidth: Number = last.x + last.width - first.x;
+		var iField: Number = tf._width * 100 / tf._xscale - 4;  // inside the 2-pixel gutters
+		var iWant: Number = 2 + (strAlign == "center" ? (iField - iWidth) / 2 : iField - iWidth);
+		var iShift: Number = iWant - first.x;
+		return Math.abs(iShift) < 2 ? 0 : iShift;
 	}
 
 	// Scribbled out by hand: a dense dark core that swells and pinches along the words, tight

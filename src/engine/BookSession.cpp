@@ -556,6 +556,15 @@ namespace engine
         return _model.SlotForPage(_model.LeftPage() + static_cast<std::size_t>(a_side));
     }
 
+    std::optional<std::size_t> BookSession::PageForSlot(std::size_t a_slot)
+    {
+        std::scoped_lock lock(_lock);
+        if (!_open || !_model.IsPaginated() || Addons::SlotText(a_slot)) {
+            return std::nullopt;
+        }
+        return _model.PageForSlot(a_slot);
+    }
+
     bool BookSession::ShowOwnDocument(RE::FormID a_book)
     {
         std::scoped_lock lock(_lock);
@@ -1245,6 +1254,57 @@ namespace engine
         }
         _lastAction = Action::kNone;
         Flash::ToggleFormat(Flash::BookMovie(), kind);
+    }
+
+    bool BookSession::ApplyFormat(std::string_view a_kind, std::string_view a_value)
+    {
+        std::scoped_lock lock(_lock);
+        if (!_editing && !_noteWriting) {
+            logger::info("Format {}={} from an add-on: not writing", a_kind, a_value);
+            return false;
+        }
+        if (_noteWriting) {
+            NoteCheckpoint();
+        } else {
+            Checkpoint();
+        }
+        _lastAction = Action::kNone;
+        const std::string kind(a_kind);
+        const std::string value(a_value);
+        const bool ok = Flash::SetFormat(Flash::BookMovie(), kind.c_str(), value.c_str());
+        logger::info("Format {}={} from an add-on: {}", kind, value, ok ? "applied" : "book.swf refused it");
+        return ok;
+    }
+
+    bool BookSession::InsertAtCaret(const core::RichText& a_fragment)
+    {
+        std::scoped_lock lock(_lock);
+        if (!_editing || a_fragment.Empty()) {
+            logger::info("Insert from an add-on: {}", _editing ? "nothing to insert" : "not writing on a page of the book");
+            return false;
+        }
+        Checkpoint();
+        _lastAction = Action::kNone;
+        const std::size_t page = _editPage;
+        auto*             movie = Flash::BookMovie();
+        const auto        caret = Commit();
+        if (!caret) {
+            logger::warn("Insert from an add-on: the page could not be read back");
+            return false;
+        }
+        std::size_t at = *caret;
+        if (EditRules::Get().AppendOnly()) {
+            at = _model.Text().size();  // hardcore: only at the end of the book
+        }
+        at = std::max(at, _locked);  // add only: never into the original text
+        _model.ReplaceRange(at, at, a_fragment, Flash::MakeMeasurer(movie, _export));
+        Save();
+        Flash::RefreshSlots(movie);
+        const bool pageBreak = a_fragment.text.find(core::kPageBreak) != std::u16string::npos;
+        logger::info("Inserted {} characters from an add-on at {}{}; {} pages", a_fragment.Size(), at, pageBreak ? " (page break)" : "",
+            _model.PageCount());
+        EditAt(at + a_fragment.Size(), pageBreak ? std::nullopt : std::optional(page));
+        return true;
     }
 
     bool BookSession::AtInkEnd()

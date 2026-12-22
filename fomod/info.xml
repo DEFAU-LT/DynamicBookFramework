@@ -2,7 +2,7 @@
 <fomod>
 	<Name>Dynamic Book Framework</Name>
 	<Author>DEFAU7LT</Author>
-	<Version>2.0.0</Version>
+	<Version>2.1.0</Version>
 	<Description>Write in any book, note or journal. Requires SKSE64 and Address Library.</Description>
 	<Groups>
 		<element>Utilities</element>

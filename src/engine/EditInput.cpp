@@ -177,6 +177,9 @@ namespace engine
             if (BookMouse::Handle(event)) {
                 continue;
             }
+            if (Addons::KeyCaptured() && (event->AsCharEvent() || event->GetDevice() == RE::INPUT_DEVICE::kKeyboard)) {
+                continue;  // an add-on reads the keys (API v9)
+            }
             if (FillSession::IsActive() && !NoteTakesKey(event)) {
                 if (const auto* ch = event->AsCharEvent()) {
                     if (!CtrlDown()) {

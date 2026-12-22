@@ -49,6 +49,7 @@ namespace engine::Flash
 
     // Bold / italic / underline / scratch on the selection, or for what is typed next.
     void ToggleFormat(RE::GFxMovieView* a_movie, const char* a_kind);
+    bool SetFormat(RE::GFxMovieView* a_movie, const char* a_kind, const char* a_value);  // book.swf SetFormat
 
     // Enter: starts a new paragraph (an empty new paragraph gets the normal book style).
     void InsertParagraph(RE::GFxMovieView* a_movie);

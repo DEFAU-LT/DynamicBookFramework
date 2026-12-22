@@ -49,7 +49,10 @@ namespace engine::CreatedBooks
                 a_book->data.type = a_template->data.type;  // tome (pages) or note (one page)
                 a_book->inventoryModel = a_template->inventoryModel;
                 a_book->itemCardDescription = a_template->itemCardDescription;
-                if (const char* model = a_template->GetModel(); model && *model) {
+                // the model with its texture swaps (cover mods give each book its own cover with these)
+                static_cast<RE::TESModelTextureSwap*>(a_book)->CopyComponent(
+                    const_cast<RE::TESModelTextureSwap*>(static_cast<const RE::TESModelTextureSwap*>(a_template)));
+                if (const char* model = a_template->GetModel(); model && *model && (!a_book->GetModel() || !*a_book->GetModel())) {
                     a_book->SetModel(model);
                 }
                 a_book->boundData = a_template->boundData;

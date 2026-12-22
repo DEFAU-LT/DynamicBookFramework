@@ -84,7 +84,11 @@ namespace RE
             kIMEEvent
         };
         GFxEvent(EventType a_type = EventType::kNone);
-        EventType type;
+        struct EventTypeSet
+        {
+            EventType value;
+            [[nodiscard]] EventType get() const { return value; }
+        } type;
     };
 
     class GFxKeyEvent : public GFxEvent
@@ -550,7 +554,22 @@ namespace RE
         [[nodiscard]] std::string_view GetFilename() const noexcept;
     };
 
-    class TESObjectBOOK : public TESBoundObject, public TESDescription
+    class BGSTextureSet;
+    class TESModelTextureSwap
+    {
+    public:
+        struct AlternateTexture
+        {
+            BGSTextureSet* textureSet;
+            std::uint32_t  index3D;
+            std::uint32_t  unk0C;
+            BSFixedString  name3D;
+        };
+        virtual void      CopyComponent(TESModelTextureSwap* a_rhs);
+        AlternateTexture* alternateTextures;
+        std::uint32_t     numAlternateTextures;
+    };
+    class TESObjectBOOK : public TESBoundObject, public TESDescription, public TESModelTextureSwap
     {
     public:
         static constexpr auto FORMTYPE = FormType::Book;
@@ -688,6 +707,12 @@ namespace RE
     public:
         BSFixedString fixedStr;
         static void   SendUIStringMessage(const BSFixedString& a_menuName, UI_MESSAGE_TYPE a_type, const BSFixedString& a_strData);
+    };
+
+    class BSUIScaleformData : public IUIMessageData
+    {
+    public:
+        GFxEvent* scaleformEvent;
     };
 
     class UIMessage

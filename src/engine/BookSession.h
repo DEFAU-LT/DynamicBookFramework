@@ -71,6 +71,10 @@ namespace engine
         void Undo();
         void Redo();
         void ToggleFormat(EditCommand a_format);  // kBold / kItalic / kUnderline / kScratch / kBlackout
+        // API v9 (add-ons with a format bar): "font" "size" "color" "align" on the selection or the typing format
+        bool ApplyFormat(std::string_view a_kind, std::string_view a_value);
+        // API v9: a fragment (text, images, a page break) put in at the caret while writing
+        bool InsertAtCaret(const core::RichText& a_fragment);
 
         // --- API (engine/Books, api/) ------------------------------------------------------------
         [[nodiscard]] RE::FormID                 OpenBook() const;  // any thread; 0 = none
@@ -89,6 +93,7 @@ namespace engine
         [[nodiscard]] bool FitsOnePage(const core::RichText& a_doc);
         // Main thread: the Flash slot showing a page of the spread (0 left / the note, 1 right).
         [[nodiscard]] std::optional<std::size_t> SlotForSide(int a_side);
+        [[nodiscard]] std::optional<std::size_t> PageForSlot(std::size_t a_slot);  // the book page a slot shows (none: empty, or an add-on's)
         // Any thread; nullopt when no book is open (or a_book is not the open one).
         [[nodiscard]] std::optional<std::size_t> PageStartOf(RE::FormID a_book, std::size_t a_page) const;
         [[nodiscard]] std::optional<std::size_t> PageOfPosition(RE::FormID a_book, std::size_t a_position) const;

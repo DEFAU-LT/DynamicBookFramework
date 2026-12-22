@@ -83,4 +83,12 @@ namespace engine::Addons
         std::int32_t a_layerCount, const DBF_API::PageMark2* a_marks, std::int32_t a_count, const char* const* a_fonts, std::int32_t a_fontCount,
         std::uint32_t a_color, bool a_relevant);
     void RemoveCodex(const char* a_id);
+
+    // API v9: an add-on's own interface on the book menu (any thread)
+    void SetOverlayHitTest(DBF_API::OverlayHitTest a_test, void* a_user);
+    [[nodiscard]] bool OverOverlay();  // the cursor is over it now
+    void SetKeyCapture(bool a_capture);
+    [[nodiscard]] bool KeyCaptured();
+    void               SetWheelCapture(bool a_capture);  // the wheel turns no pages (an add-on uses it)
+    [[nodiscard]] bool WheelCaptured();
 }

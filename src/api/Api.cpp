@@ -7,6 +7,7 @@
 #include "core/Utf.h"
 #include "engine/BookSession.h"
 #include "engine/Addons.h"
+#include "engine/BookScene.h"
 #include "engine/Books.h"
 #include "engine/CreatedBooks.h"
 #include "engine/Events.h"
@@ -557,6 +558,83 @@ namespace api
                     a_pairs[2 * i + 1] = pins[i].second;
                 }
                 return pins.size();
+            }
+
+            void SetOverlayHitTest(DBF_API::OverlayHitTest a_test, void* a_user) override { engine::Addons::SetOverlayHitTest(a_test, a_user); }
+
+            void SetKeyCapture(bool a_capture) override { engine::Addons::SetKeyCapture(a_capture); }
+
+            bool ApplyFormat(const char* a_kind, const char* a_value) override
+            {
+                if (!a_kind) {
+                    return false;
+                }
+                return engine::BookSession::Get().ApplyFormat(a_kind, a_value ? a_value : "");
+            }
+
+            bool InsertHtml(const char* a_html) override
+            {
+                if (!a_html || !*a_html) {
+                    return false;
+                }
+                return engine::BookSession::Get().InsertAtCaret(core::ImportHtml(core::ToUtf16(a_html), false));  // keeps a lone [pagebreak]
+            }
+
+            bool Undo() override
+            {
+                auto& session = engine::BookSession::Get();
+                if (!session.IsWriting()) {
+                    return false;
+                }
+                session.Undo();
+                return true;
+            }
+
+            bool Redo() override
+            {
+                auto& session = engine::BookSession::Get();
+                if (!session.IsWriting()) {
+                    return false;
+                }
+                session.Redo();
+                return true;
+            }
+
+            void SetWheelCapture(bool a_capture) override { engine::Addons::SetWheelCapture(a_capture); }
+
+            std::int32_t PageForSlot(std::int32_t a_slot) const override
+            {
+                if (a_slot < 0 || a_slot > 3) {
+                    return -1;
+                }
+                const auto page = engine::BookSession::Get().PageForSlot(static_cast<std::size_t>(a_slot));
+                return page ? static_cast<std::int32_t>(*page) : -1;
+            }
+
+            bool PickPage(float a_x, float a_y, DBF_API::PagePoint* a_out) override
+            {
+                if (!a_out) {
+                    return false;
+                }
+                if (a_x < 0.0f) {
+                    const auto cursor = engine::BookScene::Cursor();
+                    if (!cursor) {
+                        return false;
+                    }
+                    std::tie(a_x, a_y) = *cursor;
+                }
+                const auto hit = engine::BookScene::Pick(a_x, a_y);
+                if (!hit) {
+                    return false;
+                }
+                a_out->side = IsNoteOpen() ? 0 : hit->side;
+                a_out->slot = SlotForSide(a_out->side);
+                a_out->u = hit->u;
+                a_out->v = hit->v;
+                a_out->fx = hit->fx;
+                a_out->fy = hit->fy;
+                a_out->inText = hit->inText;
+                return a_out->slot >= 0;
             }
 
             std::size_t PageHtml(const char* a_html, char16_t* a_out, std::size_t a_size) override
