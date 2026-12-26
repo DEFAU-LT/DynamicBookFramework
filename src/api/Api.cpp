@@ -167,7 +167,10 @@ namespace api
                 return doc ? CopyOut(core::ToUtf8(core::ToClipboardText(*doc)), a_out, a_size) : 0;
             }
 
-            bool SetText(std::uint32_t a_book, const char* a_html) override { return Books::SetText(a_book, FromHtml(a_html)); }
+            bool SetText(std::uint32_t a_book, const char* a_html) override
+            {
+                return Books::SetText(a_book, core::ImportBook(core::ToUtf16(a_html ? a_html : "")));
+            }
             bool AppendText(std::uint32_t a_book, const char* a_html) override { return Books::Append(a_book, FromHtml(a_html)); }
             bool ResetBook(std::uint32_t a_book) override { return Books::Reset(a_book); }
             bool IsEdited(std::uint32_t a_book) const override { return engine::Storage::Find(a_book).has_value(); }

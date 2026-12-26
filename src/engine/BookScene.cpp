@@ -85,6 +85,9 @@ namespace engine::BookScene
 
         RE::NiPoint3 Add(const RE::NiPoint3& a, const RE::NiPoint3& b) { return { a.x + b.x, a.y + b.y, a.z + b.z }; }
         RE::NiPoint3 Scale(const RE::NiPoint3& a, float s) { return { a.x * s, a.y * s, a.z * s }; }
+        RE::NiPoint3 Sub(const RE::NiPoint3& a, const RE::NiPoint3& b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; }
+        float        Dot(const RE::NiPoint3& a, const RE::NiPoint3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+        RE::NiPoint3 Cross(const RE::NiPoint3& a, const RE::NiPoint3& b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; }
 
         // A posed vertex: skinned like the GPU does it, sum of weight * (bone world * skin-to-bone) * position.
         struct Vertex
@@ -211,7 +214,17 @@ namespace engine::BookScene
         camera->WorldPtToScreenPt3(root->world.translate, spineX, ignoreY, ignoreZ, 1e-5f);
 
         const float px = a_x;
-        const float py = 1.0f - a_y;  // screen points from WorldPtToScreenPt3 grow upwards
+
+        // The cursor as a ray in the world, built by the game itself (NiCamera::WindowPointToRay, the same
+        // call the console uses to pick a reference under the mouse). Hitting the posed page triangles with
+        // that ray gives the exact point on the page: no screen-space approximation (interpolating the
+        // texture across the projected triangle is not perspective-correct on a tilted, curved page).
+        constexpr float kWindow = 16384.0f;  // any size works (it is divided back out): large keeps the precision
+        RE::NiPoint3    rayOrigin, rayDir;
+        if (!camera->WindowPointToRay(static_cast<std::int32_t>(a_x * kWindow), static_cast<std::int32_t>(a_y * kWindow), rayOrigin, rayDir, kWindow, kWindow)) {
+            return std::nullopt;
+        }
+
         std::optional<PageHit> best;
         float                  bestDepth = 1e30f;
         for (auto& child : node->GetChildren()) {
@@ -238,25 +251,39 @@ namespace engine::BookScene
                 const auto& A = verts[tris[t]];
                 const auto& B = verts[tris[t + 1]];
                 const auto& C = verts[tris[t + 2]];
-                const float det = (B.sy - C.sy) * (A.sx - C.sx) + (C.sx - B.sx) * (A.sy - C.sy);
-                if (std::abs(det) < 1e-9f) {
-                    continue;
-                }
-                const float wa = ((B.sy - C.sy) * (px - C.sx) + (C.sx - B.sx) * (py - C.sy)) / det;
-                const float wb = ((C.sy - A.sy) * (px - C.sx) + (A.sx - C.sx) * (py - C.sy)) / det;
-                const float wc = 1.0f - wa - wb;
-                if (wa < -1e-4f || wb < -1e-4f || wc < -1e-4f) {
-                    continue;
-                }
                 // the readable side: u grows to the right and v downwards on screen
-                // (u = a*x + b*y + c over the triangle: a = du/dx; same for v with dv/dy)
+                // (u = a*x + b*y + c over the projected triangle: a = du/dx; same for v with dv/dy)
+                const float det = (B.sy - C.sy) * (A.sx - C.sx) + (C.sx - B.sx) * (A.sy - C.sy);
+                if (std::abs(det) < 1e-12f) {
+                    continue;
+                }
                 const float dudx = ((A.u - C.u) * (B.sy - C.sy) - (B.u - C.u) * (A.sy - C.sy)) / det;
                 const float dvdy = ((A.v - C.v) * (C.sx - B.sx) - (B.v - C.v) * (C.sx - A.sx)) / det;
                 if (dudx <= 0 || dvdy >= 0) {
                     continue;
                 }
-                const float depth = wa * A.sz + wb * B.sz + wc * C.sz;
-                if (depth >= bestDepth) {
+                // the ray against the triangle in the world (Moller-Trumbore): wb, wc are the exact weights of B and C
+                const RE::NiPoint3 e1 = Sub(B.world, A.world);
+                const RE::NiPoint3 e2 = Sub(C.world, A.world);
+                const RE::NiPoint3 pv = Cross(rayDir, e2);
+                const float        d3 = Dot(e1, pv);
+                if (std::abs(d3) < 1e-12f) {
+                    continue;  // the ray runs along the triangle
+                }
+                const float        inv = 1.0f / d3;
+                const RE::NiPoint3 tv = Sub(rayOrigin, A.world);
+                const float        wb = Dot(tv, pv) * inv;
+                if (wb < -1e-4f || wb > 1.0f + 1e-4f) {
+                    continue;
+                }
+                const RE::NiPoint3 qv = Cross(tv, e1);
+                const float        wc = Dot(rayDir, qv) * inv;
+                if (wc < -1e-4f || wb + wc > 1.0f + 1e-4f) {
+                    continue;
+                }
+                const float wa = 1.0f - wb - wc;
+                const float depth = Dot(e2, qv) * inv;  // distance along the ray
+                if (depth <= 0.0f || depth >= bestDepth) {
                     continue;
                 }
                 bestDepth = depth;

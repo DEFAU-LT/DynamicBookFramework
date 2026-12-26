@@ -17,6 +17,8 @@ import gfx.io.GameDelegate;
 class BookMenu extends MovieClip
 {
 	static var NOTE_WIDTH: Number = 400;
+	static var CARET_COLOR: Number = 0x000000;  // the writing cursor
+	static var CARET_WIDTH: Number = 3;
 	static var NOTE_X_OFFSET: Number = 20;
 	static var NOTE_Y_OFFSET: Number = 10;
 	static var SLOT_COUNT: Number = 4;
@@ -47,6 +49,8 @@ class BookMenu extends MovieClip
 	var iSelEnd: Number = -1;    // format bar takes the focus away from the page: SetFormat uses this)
 	var iCheckAt: Number = -1;   // a character just formatted: watched for a second (log)
 	var strCheck: String;
+	var strCaret: String;      // where the writing cursor was drawn last
+	var iCaretMoved: Number;   // when (getTimer)
 	var iCheckFrames: Number = 0;
 	var bEditInk: Boolean;   // the page being edited has crossed / blacked out text
 	var bBooksCopies: Boolean;        // bold/italic use DBF_Books (vanilla book font active)
@@ -216,6 +220,9 @@ class BookMenu extends MovieClip
 		Selection.setFocus(tf);
 		Selection.setSelection(Math.min(aiCaret, RealLength(tf)), Math.min(aiCaret, RealLength(tf)));
 		iSelBegin = iSelEnd = Math.min(aiCaret, RealLength(tf));
+		strCaret = "";
+		iCaretMoved = 0;
+		Slots[aiSlot].createEmptyMovieClip("dbfCaret", Slots[aiSlot].getNextHighestDepth());
 		var watch: MovieClip = this.createEmptyMovieClip("dbfSelectionWatch", 9990);
 		watch.onEnterFrame = function(): Void { menu.WatchSelection(); };
 		return true;
@@ -242,6 +249,69 @@ class BookMenu extends MovieClip
 			iSelBegin = iBegin;
 			iSelEnd = Selection.getEndIndex();
 		}
+		DrawCaret(iBegin >= 0 && iSelBegin == iSelEnd ? iBegin : -1);
+	}
+
+	// The writing cursor: a thick black bar over Flash's own hairline. It pulses, and stays solid for a
+	// moment after each move. aiAt -1: none (a selection, or the focus is elsewhere).
+	function DrawCaret(aiAt: Number): Void
+	{
+		var bar: MovieClip = Slots[iEditSlot]["dbfCaret"];
+		var tf: TextField = Slots[iEditSlot].PageTextField;
+		if (bar == undefined)
+			return;
+		if (aiAt < 0) {
+			bar._visible = false;
+			strCaret = "";
+			return;
+		}
+		var iLine: Number = LineOfChar(tf, aiAt);
+		var iStart: Number = tf.getLineOffset(iLine);
+		var iTop: Number = 2;  // the gutter
+		for (var i: Number = 0; i < iLine; i++) {
+			var above: Object = tf.getLineMetrics(i);
+			iTop += above.ascent + above.descent + above.leading;
+		}
+		var metrics: Object = tf.getLineMetrics(iLine);
+		var iHeight: Number = metrics.ascent + metrics.descent;
+		var iX: Number;
+		var after: Object = tf.getCharBoundaries(aiAt);
+		var before: Object = aiAt > iStart ? tf.getCharBoundaries(aiAt - 1) : undefined;
+		if (before != undefined && tf.text.charCodeAt(aiAt - 1) == 13) {
+			iTop += iHeight + metrics.leading;  // the empty line after the last one
+			before = undefined;
+			after = undefined;
+		}
+		if (before != undefined)
+			iX = before.x + before.width + AlignShift(tf, iLine);
+		else if (after != undefined && after.width > 0 && tf.text.charCodeAt(aiAt) != 13)
+			iX = after.x + AlignShift(tf, iLine);
+		else {
+			// an empty line: where its alignment starts
+			var strAlign: String = (aiAt < tf.length ? tf.getTextFormat(aiAt, aiAt + 1) : tf.getNewTextFormat()).align;
+			iX = strAlign == "center" ? tf._width / 2 : (strAlign == "right" ? tf._width - 2 : 2);
+		}
+		if (isNaN(iX) || isNaN(iTop) || !(iHeight > 0)) {
+			bar._visible = false;  // Flash's own is still there
+			return;
+		}
+		var strNow: String = Math.round(iX * 10) + "," + Math.round(iTop * 10) + "," + Math.round(iHeight);
+		if (strNow != strCaret) {
+			strCaret = strNow;
+			iCaretMoved = getTimer();
+			bar.clear();
+			bar.beginFill(BookMenu.CARET_COLOR, 100);
+			bar.moveTo(0, 0);
+			bar.lineTo(BookMenu.CARET_WIDTH, 0);
+			bar.lineTo(BookMenu.CARET_WIDTH, iHeight);
+			bar.lineTo(0, iHeight);
+			bar.lineTo(0, 0);
+			bar.endFill();
+			bar._x = tf._x + iX - BookMenu.CARET_WIDTH / 2;
+			bar._y = tf._y + iTop;
+		}
+		bar._visible = true;
+		bar._alpha = (getTimer() - iCaretMoved) % 1000 < 650 ? 100 : 25;
 	}
 
 	function DescribeFormat(tf: TextField, i: Number): String
@@ -327,7 +397,10 @@ class BookMenu extends MovieClip
 	// onto the page) -> the caret position nearest to it in that slot's text, in Flash characters.
 	// abLog: write the coordinates to the log (calibration).
 	// abChar: the character under the point instead (no rounding to the nearer side of it).
-	function CharAtPoint(aiSlot: Number, afU: Number, afV: Number, abLog: Boolean, abChar: Boolean): Number
+	// The page shows the stage's visible rectangle (avX, avY, avW, avH: read from GFx by the plugin), not
+	// just the text field: the point is found on the stage first, then in the field (as Sketching does).
+	// avW 0: not known, the field is taken to fill the page.
+	function CharAtPoint(aiSlot: Number, afU: Number, afV: Number, abLog: Boolean, abChar: Boolean, avX: Number, avY: Number, avW: Number, avH: Number): Number
 	{
 		var mc: MovieClip = Slots[aiSlot];
 		if (mc == undefined)
@@ -335,6 +408,15 @@ class BookMenu extends MovieClip
 		var tf: TextField = mc.PageTextField;
 		var lx: Number = afU * tf._width;
 		var ly: Number = afV * iMaxPageHeight;  // the page's height (the field's own)
+		if (avW > 0 && avH > 0) {
+			var pt: Object = { x: avX + afU * avW, y: avY + afV * avH };
+			mc.globalToLocal(pt);
+			var ox: Number = lx, oy: Number = ly;
+			lx = (pt.x - tf._x) * 100 / tf._xscale;
+			ly = (pt.y - tf._y) * 100 / tf._yscale;
+			if (abLog)
+				Log("mouse: stage shown " + avX + "," + avY + " " + avW + "x" + avH + "; the point moves by " + (lx - ox) + "," + (ly - oy));
+		}
 		var iCaret: Number = abChar ? tf.getCharIndexAtPoint(lx, ly) : NearestCaret(tf, lx, ly, aiSlot == iEditSlot ? RealLength(tf) : tf.length);
 		if (iCaret == undefined)
 			iCaret = -1;
@@ -412,6 +494,7 @@ class BookMenu extends MovieClip
 		tf.type = "dynamic";
 		tf.selectable = false;
 		tf.scroll = 1;
+		Slots[iEditSlot]["dbfCaret"].removeMovieClip();
 		Selection.setFocus(null);
 		iEditSlot = -1;
 		iSelBegin = iSelEnd = -1;

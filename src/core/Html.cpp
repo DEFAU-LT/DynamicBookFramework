@@ -487,6 +487,20 @@ namespace core
         return out;
     }
 
+    RichText ImportBook(std::u16string_view a_html)
+    {
+        if (!a_html.starts_with(u"<P ALIGN=\"")) {
+            return ImportHtml(a_html);
+        }
+        RichText out = ImportHtml(a_html, false);
+        if (!out.Empty() && out.text.back() == kParagraph) {  // the </P> that closes the last paragraph
+            out.tailAlign = static_cast<Align>(out.attrs.back());
+            out.text.pop_back();
+            out.attrs.pop_back();
+        }
+        return out;
+    }
+
     std::u16string ExportHtml(const RichText& a_text, std::size_t a_start, std::size_t a_end, const ExportOptions& a_options)
     {
         a_end = std::min(a_end, a_text.Size());

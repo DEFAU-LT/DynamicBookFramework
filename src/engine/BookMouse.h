@@ -20,5 +20,6 @@ namespace engine::BookMouse
 
     // Book Menu opened / closed: show the cursor (bMouse) / hide it again
     void OnMenuShow(RE::IMenu* a_menu);
+    void KeepCursor(RE::IMenu* a_menu);  // every frame: shown again if another menu made the game hide it
     void OnMenuHide(RE::IMenu* a_menu);
 }

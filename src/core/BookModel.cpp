@@ -38,7 +38,8 @@ namespace core
             if (end >= segEnd && segEnd < len) {
                 start = segEnd + 1;  // forced break: skip the marker, next page starts after it
                 if (start == len) {
-                    break;  // a break at the very end does not create an empty page
+                    _pageStarts.push_back(start);  // a break at the very end: the new page, still empty
+                    break;
                 }
             } else {
                 start = end;

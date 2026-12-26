@@ -63,6 +63,7 @@ namespace engine
         void TypeChar(std::uint32_t a_char);
         void EditKey(RE::GFxKey::Code a_key, bool a_shift);
         void NewParagraph();
+        void NewParagraphInText();  // Enter in a book with a picture (Flash's own way crashed)
         void Command(EditCommand a_command);  // shortcuts (configurable)
         void SelectAll();
         void Copy();
@@ -123,6 +124,8 @@ namespace engine
         BookSession() = default;
 
         void PaginateAll();  // UI task
+        void LoadImages();   // UI task: the pictures of the text on screen, for the game's image loader
+        static void FixImagePaths(core::RichText& a_doc);
         void Reflow();       // UI task after OnPageOverflow
         void CrossBoundary(int a_direction);
 

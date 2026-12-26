@@ -130,9 +130,22 @@ namespace RE
         bool                        SetMember(const char*, const GFxValue&);
     };
 
+    class GFxMovieDef
+    {
+    public:
+        float GetWidth() const;
+        float GetHeight() const;
+    };
+    template <class T>
+    struct GRect
+    {
+        T left, top, right, bottom;
+    };
+    using GRectF = GRect<float>;
     class GFxMovie
     {
     public:
+        GFxMovieDef* GetMovieDef() const;
         bool Invoke(const char* a_methodName, GFxValue* a_result, const GFxValue* a_args, std::uint32_t a_numArgs);
         void CreateString(GFxValue* a_value, const char* a_string);
         void CreateArray(GFxValue* a_value);
@@ -143,6 +156,7 @@ namespace RE
     class GFxMovieView : public GFxMovie
     {
     public:
+        GRectF GetVisibleFrameRect() const;
         enum class HEResult : std::uint32_t { kNotHandled, kHandled };
         HEResult HandleEvent(const GFxEvent& a_event);
     };
@@ -738,6 +752,11 @@ namespace RE
             void reset(UI_MENU_FLAGS);
         } menuFlags;
         [[nodiscard]] bool UsesCursor() const;
+        [[nodiscard]] bool AssignCursorToRenderer() const;
+        struct Depth
+        {
+            std::int8_t get() const;
+        } depthPriority;
     };
     class CursorMenu
     {
@@ -927,6 +946,7 @@ namespace RE
     public:
         static BSInputDeviceManager* GetSingleton();
         BSWin32KeyboardDevice*       GetKeyboard();
+        bool                         IsGamepadEnabled();
         template <class T>
         void AddEventSink(BSTEventSink<T>* a_sink);
     };

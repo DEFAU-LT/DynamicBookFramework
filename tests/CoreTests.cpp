@@ -82,6 +82,26 @@ TEST(Paginate_ForcedBreaks)
     CHECK_EQ(b.PageText(3), std::u16string(u"ef"));
 }
 
+// "Start a new page" at the end of the book: the new page is there at once, and Backspace on it takes it away
+TEST(Paginate_BreakAtTheEnd)
+{
+    BookModel b(u"ab", false);
+    b.Paginate(FixedPage(10));
+    RichText brk;
+    brk.AppendTerminator(kPageBreak, Align::kLeft);
+    b.ReplaceRange(2, 2, brk, FixedPage(10));
+    CHECK_EQ(b.PageCount(), std::size_t(2));
+    CHECK_EQ(b.PageOf(3), std::size_t(1));
+    CHECK_EQ(b.PageEnd(0), std::size_t(2));
+    b.ReplacePage(1, u"cd", FixedPage(10));
+    CHECK_EQ(b.Text(), std::u16string(u"ab\fcd"));
+    b.ReplacePage(1, u"", FixedPage(10));
+    CHECK_EQ(b.PageCount(), std::size_t(2));
+    b.ReplaceRange(2, 3, RichText{}, FixedPage(10));
+    CHECK_EQ(b.PageCount(), std::size_t(1));
+    CHECK_EQ(b.Text(), std::u16string(u"ab"));
+}
+
 TEST(Paginate_MeasurerAlwaysProgresses)
 {
     BookModel b(u"abc", false);

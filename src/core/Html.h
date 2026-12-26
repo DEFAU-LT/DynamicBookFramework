@@ -22,6 +22,10 @@ namespace core
     // a_trimEnd: drop trailing whitespace and empty paragraphs (vanilla descriptions end with blank lines).
     RichText ImportHtml(std::u16string_view a_html, bool a_trimEnd = true);
 
+    // A book's text given by another mod: what kBookExport wrote (GetText) comes back exactly, with the
+    // empty lines and pages at its end (a drawing may be on them); any other text is trimmed.
+    RichText ImportBook(std::u16string_view a_html);
+
     // Our bold / italic copies of the book fonts (DBF_Books / DBF_Handwritten, embedded in book.swf)
     // are only used while the vanilla font is active; with a font mod, bold / italic text stays in
     // the player's font.

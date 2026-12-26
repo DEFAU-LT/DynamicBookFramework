@@ -86,6 +86,7 @@ namespace engine::Addons
 
     // API v9: an add-on's own interface on the book menu (any thread)
     void SetOverlayHitTest(DBF_API::OverlayHitTest a_test, void* a_user);
+    [[nodiscard]] bool HasOverlay();
     [[nodiscard]] bool OverOverlay();  // the cursor is over it now
     void SetKeyCapture(bool a_capture);
     [[nodiscard]] bool KeyCaptured();

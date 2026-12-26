@@ -172,7 +172,8 @@ namespace DBF_API
         // bytes without the NUL: call with a_out = nullptr first to get the size. 0 = not a book.
         virtual std::size_t GetText(std::uint32_t a_book, char* a_out, std::size_t a_size) const = 0;
         virtual std::size_t GetPlainText(std::uint32_t a_book, char* a_out, std::size_t a_size) const = 0;
-        // false: not a book.
+        // false: not a book. What GetText gave comes back exactly (2.1.2: with its empty last pages);
+        // empty lines at the end of any other text are dropped.
         virtual bool SetText(std::uint32_t a_book, const char* a_html) = 0;
         // Adds to the end of the book, as a new paragraph when the book does not end with one.
         virtual bool AppendText(std::uint32_t a_book, const char* a_html) = 0;

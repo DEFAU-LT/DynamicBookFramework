@@ -166,6 +166,7 @@ namespace engine::BookMenuHook
                 _original(a_this, a_interval, a_currentTime);
                 BookSession::Get().Tick();
                 Addons::OnFrame(a_interval);
+                BookMouse::KeepCursor(a_this);
             }
 
             static inline REL::Relocation<decltype(Thunk)> _original;

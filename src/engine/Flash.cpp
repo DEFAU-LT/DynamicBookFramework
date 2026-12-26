@@ -306,14 +306,28 @@ namespace engine::Flash
 
     std::optional<std::size_t> CharAtPoint(RE::GFxMovieView* a_movie, std::size_t a_slot, float a_u, float a_v, bool a_log, bool a_charUnder)
     {
-        RE::GFxValue args[5];
+        // the stage's visible rectangle: what the game shows on the page
+        auto        vr = a_movie ? a_movie->GetVisibleFrameRect() : RE::GRectF{};
+        const auto* def = a_movie ? a_movie->GetMovieDef() : nullptr;
+        const float stageW = def ? def->GetWidth() : 0.0f;
+        if (stageW > 0.0f && vr.right - vr.left > stageW * 8.0f) {
+            vr.left /= 20.0f;  // in twips
+            vr.top /= 20.0f;
+            vr.right /= 20.0f;
+            vr.bottom /= 20.0f;
+        }
+        RE::GFxValue args[9];
         args[0].SetNumber(static_cast<double>(a_slot));
         args[1].SetNumber(a_u);
         args[2].SetNumber(a_v);
         args[3].SetBoolean(a_log);
         args[4].SetBoolean(a_charUnder);
+        args[5].SetNumber(vr.left);
+        args[6].SetNumber(vr.top);
+        args[7].SetNumber(vr.right - vr.left);
+        args[8].SetNumber(vr.bottom - vr.top);
         RE::GFxValue result;
-        if (!Call(a_movie, "CharAtPoint", &result, args, 5) || !result.IsNumber() || result.GetNumber() < 0) {
+        if (!Call(a_movie, "CharAtPoint", &result, args, 9) || !result.IsNumber() || result.GetNumber() < 0) {
             return std::nullopt;
         }
         return static_cast<std::size_t>(result.GetNumber());

@@ -201,3 +201,48 @@ TEST(Html_WholeBookRoundTrip)
     CHECK(back.SameContent(doc));
     CHECK_EQ(back.text, doc.text);
 }
+
+// Enter right after, before and between pictures and text (BookSession::NewParagraphInText)
+TEST(Rich_NewLineBesidePicture)
+{
+    const auto doc = ImportHtml(u"<p align='center'>ab<img src='img://textures\\x.png' width='300' height='225'>cd</p>");
+    for (std::size_t at = 0; at <= doc.Size(); ++at) {
+        RichText line;
+        line.AppendTerminator(kParagraph, doc.ParagraphAlignAt(at));
+        line.tailAlign = doc.ParagraphAlignAt(at);
+        auto changed = doc;
+        changed.Replace(at, at, line);
+        CHECK_EQ(changed.Size(), doc.Size() + 1);
+        CHECK(changed.text[at] == kParagraph);
+        const auto image = changed.text.find(kImage);
+        CHECK(image != std::u16string::npos);
+        CHECK_EQ(changed.ImageAt(image).width, std::uint16_t(300));
+        CHECK(changed.ParagraphAlignAt(0) == Align::kCenter);
+        CHECK(changed.ParagraphAlignAt(changed.Size()) == Align::kCenter);
+        if (at < doc.Size()) {  // an empty last line: a plain ImportHtml drops it, picture or not
+            CHECK(ImportHtml(ExportHtml(changed)).SameContent(changed));
+        }
+    }
+}
+
+// GetText -> SetText gives the same book, empty lines and pages at the end included
+TEST(Rich_BookCopyIsExact)
+{
+    for (const std::u16string end : { u"", u"P", u"B", u"PP", u"PPP", u"BB", u"PBPB", u"BxP", u"PB" }) {
+        RichText doc = ImportHtml(u"<p align='center'><font color='#7A1F1A'>ab</font><img src='img://x.png' width='30' height='20'></p>");
+        for (const auto c : end) {
+            if (c == u'x') {
+                doc.AppendText(u"x", CharStyle{});
+            } else {
+                doc.AppendTerminator(c == u'B' ? kPageBreak : kParagraph, Align::kCenter);
+            }
+        }
+        doc.tailAlign = Align::kRight;
+        const auto copy = ImportBook(ExportHtml(doc, 0, doc.Size(), kBookExport));
+        CHECK_EQ(copy.text, doc.text);
+        CHECK(copy.SameContent(doc));
+    }
+    const RichText empty;
+    CHECK(ImportBook(ExportHtml(empty, 0, 0, kBookExport)).SameContent(empty));
+    CHECK_EQ(ImportBook(u"<p>ab</p>\n\n<p></p>[pagebreak]\n").text, std::u16string(u"ab"));  // a game book: trimmed
+}

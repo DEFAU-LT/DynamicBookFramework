@@ -25,11 +25,40 @@ namespace engine::BookMouse
         Clock::time_point         g_lastLeft{};
         std::pair<float, float>   g_lastLeftAt{ -1.0f, -1.0f };
 
+        // The mouse cursor while a book is open (UI thread). The game shows it only when the topmost menu
+        // (depth below 11) asks for one (UI, AE 82097, after every menu message): a menu of another mod over
+        // the book that does not ask makes it go. Such a menu is made to ask for it while the book is open.
+        constexpr int                     kCursorDepth = 11;
+        constexpr int                     kMaxCursorTries = 20;
+        std::vector<RE::GPtr<RE::IMenu>>  g_lent;  // menus given the flag, taken back when the book closes
+        Clock::time_point                 g_nextCursorCheck{};
+        int                               g_cursorTries{ 0 };
+        bool                              g_cursorReported{ false };
+
         bool ShiftDown()
         {
             auto* input = RE::BSInputDeviceManager::GetSingleton();
             auto* keyboard = input ? input->GetKeyboard() : nullptr;
             return keyboard && (keyboard->IsPressed(0x2A) || keyboard->IsPressed(0x36));
+        }
+
+        std::string MenuName(const RE::IMenu* a_menu)
+        {
+            if (auto* ui = RE::UI::GetSingleton()) {
+                for (const auto& [name, entry] : ui->menuMap) {
+                    if (entry.menu.get() == a_menu) {
+                        return name.c_str();
+                    }
+                }
+            }
+            return "(unknown)";
+        }
+
+        void ShowCursor()
+        {
+            if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
+                queue->AddMessage(RE::CursorMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kShow, nullptr);
+            }
         }
 
         bool Active()
@@ -67,8 +96,17 @@ namespace engine::BookMouse
 
     bool Handle(const RE::InputEvent* a_event)
     {
-        if (!a_event || !Active() || a_event->GetDevice() != RE::INPUT_DEVICE::kMouse) {
+        if (!a_event || !g_cursorShown.load() || a_event->GetDevice() != RE::INPUT_DEVICE::kMouse) {
             return false;
+        }
+        if (!Settings::Get().mouse) {
+            // bMouse off: the cursor is only there for an add-on's interface; its clicks turn no page
+            const auto* press = a_event->AsButtonEvent();
+            if (!press || press->GetIDCode() > kRightButton || !Addons::OverOverlay()) {
+                return false;
+            }
+            g_lastNotesPress = Clock::now().time_since_epoch().count();
+            return true;
         }
         if (a_event->GetEventType() == RE::INPUT_EVENT_TYPE::kMouseMove) {
             if (g_held) {
@@ -141,16 +179,60 @@ namespace engine::BookMouse
 
     void OnMenuShow(RE::IMenu* a_menu)
     {
-        if (!a_menu || !Settings::Get().mouse) {
-            return;
+        if (!a_menu || (!Settings::Get().mouse && !Addons::HasOverlay())) {
+            return;  // (an add-on's interface needs the cursor, also with bMouse off)
         }
         // the vanilla Book Menu has no cursor: give it one
         a_menu->menuFlags.set(RE::UI_MENU_FLAGS::kUsesCursor);
-        if (auto* queue = RE::UIMessageQueue::GetSingleton()) {
-            queue->AddMessage(RE::CursorMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kShow, nullptr);
-        }
+        ShowCursor();
         g_cursorShown = true;
         g_held = false;
+        g_nextCursorCheck = Clock::now() + 500ms;
+        g_cursorTries = 0;
+        g_cursorReported = false;
+    }
+
+    void KeepCursor(RE::IMenu* a_menu)
+    {
+        const auto now = Clock::now();
+        if (!a_menu || !g_cursorShown.load() || now < g_nextCursorCheck) {
+            return;
+        }
+        g_nextCursorCheck = now + 250ms;
+        auto* ui = RE::UI::GetSingleton();
+        if (!ui) {
+            return;
+        }
+        a_menu->menuFlags.set(RE::UI_MENU_FLAGS::kUsesCursor);
+        bool above = false;  // the stack is in drawing order: what comes after the book is over it
+        for (auto& menu : ui->menuStack) {
+            if (menu.get() == a_menu) {
+                above = true;
+            } else if (above && menu && !menu->UsesCursor() && !menu->AssignCursorToRenderer() &&
+                       static_cast<int>(menu->depthPriority.get()) < kCursorDepth) {
+                menu->menuFlags.set(RE::UI_MENU_FLAGS::kUsesCursor);
+                if (std::ranges::none_of(g_lent, [&](const auto& lent) { return lent.get() == menu.get(); })) {
+                    logger::info("mouse: the menu '{}' (depth {}) is over the book without a cursor; it gets one while the book is open", MenuName(menu.get()),
+                        static_cast<int>(menu->depthPriority.get()));
+                    g_lent.push_back(menu);
+                }
+            }
+        }
+        const bool open = ui->IsMenuOpen(RE::CursorMenu::MENU_NAME);
+        if (!open && g_cursorTries < kMaxCursorTries) {
+            ++g_cursorTries;
+            if (g_cursorTries == 1 || g_cursorTries == kMaxCursorTries) {
+                logger::warn("mouse: the cursor is not shown over the book; asked for again (try {})", g_cursorTries);
+            }
+            ShowCursor();
+        }
+        if (!g_cursorReported) {
+            g_cursorReported = true;
+            auto*      input = RE::BSInputDeviceManager::GetSingleton();
+            const auto at = BookScene::Cursor().value_or(std::pair{ -1.0f, -1.0f });
+            logger::info("mouse: cursor {} at ({:.3f}, {:.3f}); gamepad {}", open ? "shown" : "NOT shown", at.first, at.second,
+                input && input->IsGamepadEnabled() ? "in use" : "not in use");
+        }
     }
 
     void OnMenuHide(RE::IMenu* a_menu)
@@ -158,6 +240,10 @@ namespace engine::BookMouse
         if (!g_cursorShown.exchange(false)) {
             return;
         }
+        for (auto& menu : g_lent) {
+            menu->menuFlags.reset(RE::UI_MENU_FLAGS::kUsesCursor);
+        }
+        g_lent.clear();
         if (a_menu) {
             a_menu->menuFlags.reset(RE::UI_MENU_FLAGS::kUsesCursor);
         }

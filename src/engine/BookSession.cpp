@@ -16,6 +16,7 @@
 #include "engine/InkAndQuill.h"
 #include "engine/Storage.h"
 
+#include <set>
 #include <utility>
 
 namespace engine
@@ -66,6 +67,10 @@ namespace engine
         // a created book has no text of its own (what the menu was given is not its text)
         _original = _bookID != 0 && CreatedBooks::IsCreated(_bookID) ? core::RichText{} : core::ImportHtml(a_html);
         core::RichText doc = edited ? std::move(*stored) : _original;
+
+        if (edited) {
+            FixImagePaths(doc);  // the book's own text: the game did it
+        }
 
         // who may change it: a mod's per-book setting, else iLoreBooks for books that came with text
         bool byMod = false;
@@ -171,6 +176,44 @@ namespace engine
 
     // ------------------------------------------------------------------ UI side
 
+    // The game's image loader knows a picture by its path in lower case with '\\' (it changes the
+    // book's own text that way before showing it): a saved or imported text is brought to the same.
+    void BookSession::FixImagePaths(core::RichText& a_doc)
+    {
+        for (auto& image : a_doc.images) {
+            if (core::ToUtf8(image.src).find("://") != 3) {
+                continue;  // not img://...: left as it is
+            }
+            for (auto& c : image.src) {
+                c = c == u'/' ? u'\\' : c >= u'A' && c <= u'Z' ? static_cast<char16_t>(c + 32) : c;
+            }
+            // the scheme keeps its slashes
+            if (image.src.starts_with(u"img:\\\\")) {
+                image.src.replace(0, 6, u"img://");
+            }
+        }
+    }
+
+    // The game loads only the pictures named in the book's own text (SendBookText). The ones in a
+    // text from the save (pictures added, a created book) are loaded here, for as long as the book is open.
+    void BookSession::LoadImages()
+    {
+        std::set<std::string> loaded;
+        const auto&           text = _model.Text();
+        for (std::size_t i = 0; i < text.size(); ++i) {
+            if (text[i] != core::kImage) {
+                continue;
+            }
+            auto src = core::ToUtf8(_model.Doc().ImageAt(i).src);
+            if (src.starts_with("img://") && loaded.insert(src).second) {
+                Flash::PreloadImage(src);
+            }
+        }
+        if (Debug() && !loaded.empty()) {
+            logger::info("Images: {} picture(s) of this book loaded", loaded.size());
+        }
+    }
+
     void BookSession::PaginateAll()
     {
         std::scoped_lock lock(_lock);
@@ -178,6 +221,7 @@ namespace engine
         if (!_open || !movie) {
             return;
         }
+        LoadImages();  // before measuring: a picture with no size of its own takes the image's
         const auto start = std::chrono::steady_clock::now();
         _model.Paginate(Flash::MakeMeasurer(movie, _export));
         Flash::RefreshSlots(movie);
@@ -706,7 +750,9 @@ namespace engine
             FillSession::OnDocumentReplaced();
         }
         a_change(doc);
+        FixImagePaths(doc);
         _model.SetDocument(std::move(doc), Flash::MakeMeasurer(movie, _export));
+        LoadImages();  // drawn after this (RefreshSlots)
         _locked = _access == core::Access::kAppend ? core::LockedLength(_original, _model.Doc()) : 0;
         _history.Clear();
         if (a_store) {
@@ -965,6 +1011,39 @@ namespace engine
         }
     }
 
+    // Enter in our own text, as Paste does it: a selection is replaced, the paragraph's alignment kept
+    void BookSession::NewParagraphInText()
+    {
+        Checkpoint();
+        _lastAction = Action::kNone;
+        const std::size_t page = _editPage;
+        auto*             movie = Flash::BookMovie();
+        const auto        selection = EditSelection();  // before Commit; the page's start does not move
+        const auto        caret = Commit();
+        if (!caret) {
+            return;
+        }
+        const auto  size = _model.Text().size();
+        std::size_t from = *caret, to = *caret;
+        if (selection && selection->begin != selection->end) {
+            from = std::min(selection->begin, size);
+            to = std::min(selection->end, size);
+        }
+        from = std::max(from, _locked);
+        to = std::max(to, from);
+        const auto     align = _model.Doc().ParagraphAlignAt(from);
+        core::RichText line;
+        line.AppendTerminator(core::kParagraph, align);
+        line.tailAlign = align;
+        _model.ReplaceRange(from, to, line, Flash::MakeMeasurer(movie, _export));
+        Save();
+        Flash::RefreshSlots(movie);
+        if (Debug()) {
+            logger::info("New line at {} (a book with a picture)", from);
+        }
+        EditAt(from + line.Size(), page);
+    }
+
     void BookSession::NewParagraph()
     {
         std::scoped_lock lock(_lock);
@@ -987,6 +1066,13 @@ namespace engine
             }
         }
         if (_editing) {
+            // a book with a picture: the game crashed in TextField.replaceSel (AE 85513: the field's default
+            // format, put on the new line, had a broken font name; 2026-12-26), so the new line is made in our
+            // text and the page shown again, as a picture or a paste is put in
+            if (_model.Text().find(core::kImage) != std::u16string::npos) {
+                NewParagraphInText();
+                return;
+            }
             Checkpoint();
             _lastAction = Action::kNone;
             Flash::InsertParagraph(Flash::BookMovie());

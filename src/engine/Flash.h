@@ -18,6 +18,8 @@ namespace engine::Flash
 
     // Book pulls GetSlotText(i) for the 4 render-target slots.
     void RefreshSlots(RE::GFxMovieView* a_movie);
+    // The game's image loader learns a picture (img://...), until the book closes. UI thread, book open.
+    void PreloadImage(const std::string& a_src);
     // Page pictures (API v3). a_marks: "x,y,w,h,code;..." in the picture's pixels.
     bool ShowPicture(RE::GFxMovieView* a_movie, std::size_t a_slot, const std::string& a_image, float a_width, float a_height,
         const std::string& a_marks, const std::string& a_font, std::uint32_t a_color, bool a_backdrop);

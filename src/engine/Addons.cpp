@@ -217,6 +217,12 @@ namespace engine::Addons
         logger::info("Add-on interface hit test {}", a_test ? "set" : "removed");
     }
 
+    bool HasOverlay()
+    {
+        std::scoped_lock lock(g_overlayLock);
+        return g_overlayTest != nullptr;
+    }
+
     bool OverOverlay()
     {
         DBF_API::OverlayHitTest test;
